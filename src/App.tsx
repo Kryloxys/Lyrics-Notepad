@@ -13,7 +13,10 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { BeatPlayerBar } from './components/BeatPlayerBar';
+import { AppFooter } from './components/AppFooter';
 import { CloudSyncButton } from './components/CloudSyncButton';
+import { LegalDialog } from './components/LegalDialog';
+import { pageFromHash, type LegalPage } from './legal/config';
 import {
   LyricMonacoEditor,
   type LyricMonacoHandle,
@@ -226,6 +229,31 @@ export default function App() {
   const [copiedLyrics, setCopiedLyrics] = useState(false);
   const [isSavedModalOpen, setIsSavedModalOpen] = useState(false);
   const [justSavedBanner, setJustSavedBanner] = useState(false);
+  const [legalPage, setLegalPage] = useState<LegalPage | null>(() =>
+    pageFromHash(window.location.hash)
+  );
+
+  // Legal pages are linkable (e.g. /#privacy), so they can be used as the
+  // privacy-policy and terms URLs on Google's consent screen.
+  useEffect(() => {
+    const onHashChange = () => setLegalPage(pageFromHash(window.location.hash));
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+
+  const openLegal = useCallback((page: LegalPage) => {
+    setLegalPage(page);
+    window.history.replaceState(null, '', `#${page}`);
+  }, []);
+
+  const closeLegal = useCallback(() => {
+    setLegalPage(null);
+    window.history.replaceState(
+      null,
+      '',
+      window.location.pathname + window.location.search
+    );
+  }, []);
 
   const editorRef = useRef<LyricMonacoHandle | null>(null);
 
@@ -1165,6 +1193,14 @@ export default function App() {
           />
         </div>
       </main>
+
+      <AppFooter onOpenLegal={openLegal} />
+
+      <LegalDialog
+        page={legalPage}
+        onChangePage={openLegal}
+        onClose={closeLegal}
+      />
 
       <SavedWritingsModal
         isOpen={isSavedModalOpen}

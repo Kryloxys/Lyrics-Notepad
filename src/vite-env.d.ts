@@ -6,6 +6,8 @@ declare const __CMUDICT_FILE__: string;
 interface ImportMetaEnv {
   /** OAuth 2.0 Web client ID used for Google Drive sync. */
   readonly VITE_GOOGLE_CLIENT_ID?: string;
+  /** https URL of the tip jar page (Ko-fi, GitHub Sponsors, …). */
+  readonly VITE_TIP_URL?: string;
 }
 
 interface ImportMeta {

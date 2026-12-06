@@ -15,6 +15,7 @@ import type { Plugin, ResolvedConfig } from 'vite';
  *    JS, CSS, Monaco worker) so the whole app opens without a network.
  */
 
+const NOTICES_PATH = path.resolve(__dirname, '../src/legal/third-party-notices.txt');
 const SW_TEMPLATE_PATH = path.resolve(__dirname, 'service-worker.template.js');
 
 function buildDictionaryAsset() {
@@ -81,6 +82,13 @@ export function cadenceOfflinePlugin(): Plugin {
         type: 'asset',
         fileName: `assets/${dict.fileName}`,
         source: dict.json,
+      });
+      // The CMU licence requires its notice to travel with the dictionary
+      // file, so publish the notices next to it as well as inside the app.
+      this.emitFile({
+        type: 'asset',
+        fileName: 'third-party-notices.txt',
+        source: fs.readFileSync(NOTICES_PATH, 'utf8'),
       });
     },
 

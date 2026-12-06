@@ -61,3 +61,18 @@ Drive **app data folder**: a hidden folder only Cadence can access
    ```
 
 Without a client ID the sync controls are hidden and everything stays local.
+
+## Tip jar, privacy, terms and licences
+
+- **Tip jar:** set `VITE_TIP_URL` to an `https` link (Ko-fi, GitHub Sponsors,
+  Buy Me a Coffee…) and a "Tip jar" link appears in the footer. Leave it empty
+  to hide it.
+- **Privacy, Terms, Licences:** linked in the footer and reachable directly at
+  `/#privacy`, `/#terms` and `/#licences`. Use those URLs for the privacy
+  policy and terms fields on the Google OAuth consent screen. The text lives in
+  `src/legal/` and `src/components/LegalDialog.tsx`; update it if the app starts
+  collecting anything new (analytics, accounts, payments…).
+- **Licences:** the CMU Pronouncing Dictionary may be used commercially if its
+  copyright notice and disclaimer stay with it. They are kept in
+  `src/legal/third-party-notices.txt`, shown in the Licences tab, and published
+  as `third-party-notices.txt` next to the dictionary file in every build.
