@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bookmark,
   Check,
+  Cloud,
+  CloudOff,
   Copy,
   Eraser,
   FolderHeart,
@@ -10,7 +12,11 @@ import {
   RotateCcw,
   Sun,
   Trash2,
+  WifiOff,
 } from 'lucide-react';
+import { useDriveSync } from './cloud/useDriveSync';
+import type { DeletedWritings, SyncSnapshot } from './cloud/syncMerge';
+import { useOfflineReady } from './pwa/useOfflineReady';
 import { BeatPlayerBar } from './components/BeatPlayerBar';
 import {
   LyricMonacoEditor,
@@ -74,6 +80,7 @@ const STORAGE_KEY_SUPPRESSED = 'cadence.suppressedHighlights.v1';
 const STORAGE_KEY_AUTO = 'cadence.autoHighlights.v1';
 const STORAGE_KEY_SAVED_WRITINGS = 'cadence.savedWritings.v1';
 const STORAGE_KEY_ACTIVE_SAVED_ID = 'cadence.activeSavedId.v1';
+const STORAGE_KEY_DELETED_WRITINGS = 'cadence.deletedWritings.v1';
 
 function slugifyFilename(input: string): string {
   const clean = input
@@ -93,6 +100,27 @@ function downloadTextFile(filename: string, content: string, mimeType: string) {
   link.click();
   document.body.removeChild(link);
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function describeDriveStatus(status: ReturnType<typeof useDriveSync>['status']): string {
+  switch (status) {
+    case 'syncing':
+      return 'Syncing…';
+    case 'synced':
+      return 'Synced';
+    case 'idle':
+      return 'Connected';
+    case 'offline':
+      return 'Offline, will sync later';
+    case 'needs-auth':
+      return 'Reconnect Drive';
+    case 'error':
+      return 'Sync error';
+    case 'disconnected':
+      return 'Not connected';
+    default:
+      return 'Not set up';
+  }
 }
 
 export default function App() {
@@ -170,6 +198,20 @@ export default function App() {
       // Ignore storage errors
     }
     return [];
+  });
+
+  // Remembers deletions so Google Drive sync can remove them on other devices.
+  const [deletedWritings, setDeletedWritings] = useState<DeletedWritings>(() => {
+    try {
+      const raw = window.localStorage.getItem(STORAGE_KEY_DELETED_WRITINGS);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return {};
   });
 
   const [activeSavedId, setActiveSavedId] = useState<string | null>(() => {
@@ -307,6 +349,28 @@ export default function App() {
       // Ignore storage errors
     }
   }, [savedWritings, activeSavedId]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        STORAGE_KEY_DELETED_WRITINGS,
+        JSON.stringify(deletedWritings)
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  }, [deletedWritings]);
+
+  const syncSnapshot = useMemo<SyncSnapshot>(
+    () => ({ writings: savedWritings, deleted: deletedWritings }),
+    [savedWritings, deletedWritings]
+  );
+  const applySyncedSnapshot = useCallback((merged: SyncSnapshot) => {
+    setSavedWritings(merged.writings);
+    setDeletedWritings(merged.deleted);
+  }, []);
+  const driveSync = useDriveSync(syncSnapshot, applySyncedSnapshot);
+  const { offlineReady, online } = useOfflineReady();
 
   // Auto-sync live edits into the active saved writing when open
   useEffect(() => {
@@ -567,6 +631,7 @@ export default function App() {
 
   const handleDeleteWriting = (id: string) => {
     setSavedWritings((prev) => deleteSavedWriting(prev, id));
+    setDeletedWritings((prev) => ({ ...prev, [id]: Date.now() }));
     if (activeSavedId === id) {
       setActiveSavedId(null);
     }
@@ -627,6 +692,7 @@ export default function App() {
   ]);
 
   const stats = mergedAnalysis?.stats;
+  const driveStatusLabel = describeDriveStatus(driveSync.status);
   const suggestedTitle = useMemo(
     () => suggestWritingTitle(lyrics, savedWritings.length),
     [lyrics, savedWritings.length]
@@ -683,6 +749,31 @@ export default function App() {
         </nav>
 
         <div className="flex items-center gap-2 shrink-0">
+          {driveSync.configured && (
+            <button
+              type="button"
+              onClick={() => setIsSavedModalOpen(true)}
+              aria-label={`Google Drive sync: ${driveStatusLabel}`}
+              title={`Google Drive sync: ${driveStatusLabel}`}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-[#262E3D] bg-white dark:bg-[#171C26] hover:bg-slate-50 dark:hover:bg-[#1E2430] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                driveSync.status === 'error' || driveSync.status === 'needs-auth'
+                  ? 'text-red-600 dark:text-red-400'
+                  : driveSync.connected
+                    ? 'text-emerald-700 dark:text-emerald-400'
+                    : 'text-slate-500 dark:text-slate-400'
+              }`}
+            >
+              {driveSync.connected && driveSync.status !== 'offline' ? (
+                <Cloud
+                  className={`w-3.5 h-3.5 ${driveSync.status === 'syncing' ? 'animate-pulse' : ''}`}
+                  aria-hidden="true"
+                />
+              ) : (
+                <CloudOff className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
+              <span className="hidden lg:inline">{driveStatusLabel}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={handleSaveButtonClick}
@@ -843,6 +934,25 @@ export default function App() {
                 </>
               )}
             </div>
+          ) : null}
+
+          {!online ? (
+            <span
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-amber-500/12 text-amber-700 dark:text-amber-300 border border-amber-500/25 whitespace-nowrap"
+              title="You're offline. Rhyme detection keeps working from the cached dictionary."
+            >
+              <WifiOff className="w-3 h-3" aria-hidden="true" />
+              Offline
+            </span>
+          ) : offlineReady ? (
+            <span
+              className="hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-md text-emerald-700 dark:text-emerald-400 whitespace-nowrap"
+              title="The app and the rhyme dictionary are cached, so Cadence works without a connection."
+              data-testid="offline-ready"
+            >
+              <Check className="w-3 h-3" aria-hidden="true" />
+              Works offline
+            </span>
           ) : null}
 
           <button
@@ -1058,6 +1168,8 @@ export default function App() {
         onExportWritingJson={handleExportWritingJson}
         onExportCurrentHtml={handleExportCurrentHtml}
         onImportJson={handleImportJson}
+        driveSync={driveSync}
+        driveStatusLabel={driveStatusLabel}
       />
     </div>
   );
