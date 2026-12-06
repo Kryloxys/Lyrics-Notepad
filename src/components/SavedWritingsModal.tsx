@@ -1,16 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Check,
+  Cloud,
+  CloudOff,
   Download,
   FileCode2,
   FolderOpen,
   Pencil,
   Plus,
+  RefreshCw,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
 import type { SavedWriting } from '../phonetics/storage';
+import type { DriveSyncState } from '../cloud/useDriveSync';
 
 interface SavedWritingsModalProps {
   isOpen: boolean;
@@ -28,6 +32,8 @@ interface SavedWritingsModalProps {
   onExportWritingJson: (writing: SavedWriting) => void;
   onExportCurrentHtml: () => void;
   onImportJson: (rawJson: string) => boolean;
+  driveSync: DriveSyncState;
+  driveStatusLabel: string;
 }
 
 export function SavedWritingsModal({
@@ -46,6 +52,8 @@ export function SavedWritingsModal({
   onExportWritingJson,
   onExportCurrentHtml,
   onImportJson,
+  driveSync,
+  driveStatusLabel,
 }: SavedWritingsModalProps) {
   const activeWriting =
     savedWritings.find((w) => w.id === activeSavedId) ?? null;
@@ -153,6 +161,78 @@ export function SavedWritingsModal({
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
+
+        {/* Google Drive Sync */}
+        <section
+          aria-label="Google Drive sync"
+          className="px-5 py-3 border-b border-slate-200 dark:border-[#1E2430] flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+        >
+          <div className="flex items-start gap-2.5 min-w-0">
+            {driveSync.connected ? (
+              <Cloud className="w-4 h-4 mt-0.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+            ) : (
+              <CloudOff className="w-4 h-4 mt-0.5 shrink-0 text-slate-400" aria-hidden="true" />
+            )}
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-slate-800 dark:text-slate-200">
+                Google Drive sync
+                {driveSync.configured && (
+                  <span className="ml-1.5 font-normal text-slate-500 dark:text-slate-400" data-testid="drive-status">
+                    · {driveStatusLabel}
+                    {driveSync.lastSyncedAt && driveSync.connected
+                      ? ` · last synced ${formatDate(driveSync.lastSyncedAt)}`
+                      : ''}
+                  </span>
+                )}
+              </p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                {!driveSync.configured
+                  ? 'Not set up for this build. Add a Google OAuth client ID (VITE_GOOGLE_CLIENT_ID) to turn it on.'
+                  : driveSync.error
+                    ? driveSync.error
+                    : driveSync.connected
+                      ? 'Saved writings sync to one Cadence file in your Drive, so they show up on every device you connect.'
+                      : 'Keep your saved writings on all your devices. Cadence only sees the file it creates.'}
+              </p>
+            </div>
+          </div>
+          {driveSync.configured && (
+            <div className="flex items-center gap-2 shrink-0">
+              {driveSync.connected ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => void driveSync.syncNow()}
+                    disabled={driveSync.status === 'syncing'}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-200 dark:border-[#262E3D] bg-white dark:bg-[#171C26] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1E2430] disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 ${driveSync.status === 'syncing' ? 'animate-spin' : ''}`}
+                      aria-hidden="true"
+                    />
+                    {driveSync.status === 'needs-auth' ? 'Reconnect' : 'Sync now'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={driveSync.disconnect}
+                    className="px-2.5 py-1.5 text-xs font-medium rounded-lg text-slate-500 hover:text-red-600 dark:hover:text-red-400 cursor-pointer whitespace-nowrap"
+                  >
+                    Disconnect
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void driveSync.connect()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg bg-slate-900 text-white dark:bg-amber-500 dark:text-slate-950 hover:opacity-90 cursor-pointer whitespace-nowrap"
+                >
+                  <Cloud className="w-3.5 h-3.5" aria-hidden="true" />
+                  Connect Google Drive
+                </button>
+              )}
+            </div>
+          )}
+        </section>
 
         {/* Save Current Draft Form */}
         <form
