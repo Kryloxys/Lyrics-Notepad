@@ -73,6 +73,12 @@ export default defineConfig(() => {
         },
       },
     ],
+    build: {
+      // Two chunks are large on purpose: the lazily loaded Monaco editor and
+      // the rhyme worker that bundles the CMU dictionary. Both are cached
+      // offline by the service worker after the first visit.
+      chunkSizeWarningLimit: 4500,
+    },
     resolve: {
       alias: {
         '@': path.resolve(__dirname, '.'),

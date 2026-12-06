@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bookmark,
   Check,
@@ -18,10 +18,7 @@ import { useDriveSync } from './cloud/useDriveSync';
 import type { DeletedWritings, SyncSnapshot } from './cloud/syncMerge';
 import { useOfflineReady } from './pwa/useOfflineReady';
 import { BeatPlayerBar } from './components/BeatPlayerBar';
-import {
-  LyricMonacoEditor,
-  type LyricMonacoHandle,
-} from './components/LyricMonacoEditor';
+import type { LyricMonacoHandle } from './components/LyricMonacoEditor';
 import {
   RhymeInspector,
   type InspectorTab,
@@ -60,6 +57,27 @@ import type {
 } from './phonetics/types';
 
 type HighlightScope = 'selection' | 'line' | 'section';
+
+// Monaco is most of the app's JavaScript, so it loads in its own chunk and the
+// rest of the studio can paint (and start the rhyme worker) without waiting.
+const LyricMonacoEditor = lazy(() =>
+  import('./components/LyricMonacoEditor').then((m) => ({ default: m.LyricMonacoEditor }))
+);
+
+function EditorLoadingFallback({ lyrics }: { lyrics: string }) {
+  return (
+    <div
+      className="relative flex-1 min-h-0 overflow-auto px-6 py-3 font-mono text-[15px] leading-7 text-slate-500 dark:text-slate-400"
+      aria-busy="true"
+      data-testid="editor-loading"
+    >
+      <span className="absolute top-2 right-4 text-xs text-slate-400 dark:text-slate-500">
+        Loading editor…
+      </span>
+      <pre className="whitespace-pre-wrap font-[inherit]">{lyrics}</pre>
+    </div>
+  );
+}
 
 const RHYME_MODES: Array<{ id: RhymeMode; label: string }> = [
   { id: 'internal', label: 'Internal & Multi' },
@@ -987,6 +1005,7 @@ export default function App() {
           <BeatPlayerBar />
 
           <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
+            <Suspense fallback={<EditorLoadingFallback lyrics={lyrics} />}>
             <LyricMonacoEditor
               ref={editorRef}
               value={lyrics}
@@ -1005,6 +1024,7 @@ export default function App() {
               onRequestRemoveSelection={handleRemoveSelectionHighlight}
               onClearAllHighlights={handleClearAllHighlights}
             />
+            </Suspense>
           </div>
 
           {/* Highlight Brush Bar: word / line / section highlighting & quick clear */}
