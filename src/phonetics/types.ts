@@ -127,6 +127,9 @@ export type WorkerResponse =
       type: 'READY';
       entryCount: number;
       loadTimeMs: number;
+      /** Where the CMU dictionary came from: offline cache, network, or neither. */
+      source: 'cache' | 'network' | 'fallback';
+      warning?: string;
     }
   | {
       type: 'ANALYSIS_RESULT';

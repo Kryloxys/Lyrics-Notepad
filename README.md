@@ -1,0 +1,63 @@
+# Cadence — Lyric Rhyme & Phonetic Studio
+
+A browser-based lyric editor that highlights rhymes (internal, end, multi-syllable
+and assonance) as you type, using the CMU Pronouncing Dictionary.
+
+## Run it
+
+```bash
+npm install
+npm run dev        # http://localhost:3000
+npm test           # unit tests (node:test via tsx)
+npm run lint       # type-check
+npm run build      # production build in dist/
+npm run preview    # serve dist/ locally
+```
+
+`dist/` is a static site: host it on any static web server (HTTPS, or
+`localhost`, is required for offline support and Google sign-in).
+
+## Works offline
+
+- The CMU dictionary ships as a separate, content-hashed file
+  (`assets/cmudict.<hash>.json`). The phonetic worker downloads it on the first
+  visit and stores it in the browser's Cache Storage; later visits (online or
+  offline) read it from there. A new dictionary version replaces the old cache.
+- A service worker (`sw.js`, generated at build time by `vite/offlinePlugin.ts`)
+  precaches the app itself, so the whole editor opens without a network. It is
+  only registered in production builds.
+- If the browser is offline before the dictionary was ever downloaded, Cadence
+  falls back to spelling-based pronunciation estimates and says so in the
+  toolbar, then upgrades automatically when the connection returns.
+
+## Sync with Google Drive
+
+Saved writings (the library under **Saved**) can sync across devices through
+the user's Google Drive. Cadence stores one file, `cadence-library.json`, in the
+Drive **app data folder**: a hidden folder only Cadence can access
+(`drive.appdata` scope), so it never sees the rest of the user's Drive.
+
+- Per writing, the most recent edit wins; deletions are synced too.
+- Sync runs shortly after changes, when the tab regains focus, and every few
+  minutes. Offline changes are kept and pushed when the connection returns.
+- If a writing that is open in the editor was changed on another device more
+  recently, the editor loads that newer version.
+- Google access tokens last about an hour and are kept only in the current
+  browser session; after that, the **Reconnect** button signs in again.
+
+### Setup
+
+1. In [Google Cloud Console](https://console.cloud.google.com/), create a
+   project and enable the **Google Drive API**.
+2. Configure the OAuth consent screen and add the scope
+   `https://www.googleapis.com/auth/drive.appdata`.
+3. Create an **OAuth client ID** of type *Web application*, and add each origin
+   you serve Cadence from (for example `http://localhost:3000` and your
+   production URL) to **Authorized JavaScript origins**.
+4. Put the client ID in `.env.local` (see `.env.example`) and rebuild:
+
+   ```bash
+   VITE_GOOGLE_CLIENT_ID=1234-abc.apps.googleusercontent.com
+   ```
+
+Without a client ID the sync controls are hidden and everything stays local.

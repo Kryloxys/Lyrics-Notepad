@@ -101,94 +101,135 @@ export function serializeWritingExport(writing: SavedWriting): string {
   );
 }
 
+type WritingFields = Omit<SavedWriting, 'id' | 'updatedAt'>;
+
+/**
+ * Validates untrusted writing data (imported files, cloud sync) and copies only
+ * known fields, so malformed or hostile input cannot leak into app state.
+ */
+function coerceWritingFields(value: unknown): WritingFields | null {
+  if (!value || typeof value !== 'object') return null;
+  const candidate = value as Record<string, unknown>;
+  if (typeof candidate.lyrics !== 'string') return null;
+
+  const modeRaw = candidate.mode;
+  const mode: RhymeMode =
+    modeRaw === 'internal' ||
+    modeRaw === 'end' ||
+    modeRaw === 'multisyllable' ||
+    modeRaw === 'assonance'
+      ? modeRaw
+      : 'internal';
+
+  const manualHighlights: ManualHighlight[] = Array.isArray(candidate.manualHighlights)
+    ? candidate.manualHighlights
+        .filter(
+          (m): m is ManualHighlight =>
+            Boolean(m) &&
+            typeof m === 'object' &&
+            typeof (m as ManualHighlight).lineNumber === 'number' &&
+            typeof (m as ManualHighlight).startColumn === 'number' &&
+            typeof (m as ManualHighlight).endColumn === 'number' &&
+            typeof (m as ManualHighlight).text === 'string' &&
+            typeof (m as ManualHighlight).colorIndex === 'number'
+        )
+        .map((m, idx) => ({
+          id: typeof m.id === 'string' && m.id ? m.id : `imp-m-${idx}`,
+          lineNumber: m.lineNumber,
+          startColumn: m.startColumn,
+          endColumn: m.endColumn,
+          text: m.text,
+          colorIndex: m.colorIndex,
+        }))
+    : [];
+
+  const suppressedHighlights: HighlightSpan[] = Array.isArray(
+    candidate.suppressedHighlights
+  )
+    ? candidate.suppressedHighlights
+        .filter(
+          (s): s is HighlightSpan =>
+            Boolean(s) &&
+            typeof s === 'object' &&
+            typeof (s as HighlightSpan).lineNumber === 'number' &&
+            typeof (s as HighlightSpan).startColumn === 'number' &&
+            typeof (s as HighlightSpan).endColumn === 'number' &&
+            typeof (s as HighlightSpan).text === 'string'
+        )
+        .map((s, idx) => ({
+          id: typeof s.id === 'string' && s.id ? s.id : `imp-s-${idx}`,
+          lineNumber: s.lineNumber,
+          startColumn: s.startColumn,
+          endColumn: s.endColumn,
+          text: s.text,
+        }))
+    : [];
+
+  return {
+    title:
+      typeof candidate.title === 'string' && candidate.title.trim()
+        ? candidate.title.trim()
+        : suggestWritingTitle(candidate.lyrics),
+    lyrics: candidate.lyrics,
+    mode,
+    filterStopwords:
+      typeof candidate.filterStopwords === 'boolean'
+        ? candidate.filterStopwords
+        : true,
+    autoHighlightsEnabled:
+      typeof candidate.autoHighlightsEnabled === 'boolean'
+        ? candidate.autoHighlightsEnabled
+        : true,
+    manualHighlights,
+    suppressedHighlights,
+  };
+}
+
 export function parseImportedWriting(rawJson: string): SavedWriting | null {
   try {
     const parsed = JSON.parse(rawJson) as Record<string, unknown>;
     const candidate =
       parsed && typeof parsed === 'object' && parsed.writing && typeof parsed.writing === 'object'
-        ? (parsed.writing as Record<string, unknown>)
+        ? parsed.writing
         : parsed;
 
-    if (!candidate || typeof candidate.lyrics !== 'string') {
-      return null;
-    }
-
-    const modeRaw = candidate.mode;
-    const mode: RhymeMode =
-      modeRaw === 'internal' ||
-      modeRaw === 'end' ||
-      modeRaw === 'multisyllable' ||
-      modeRaw === 'assonance'
-        ? modeRaw
-        : 'internal';
-
-    const manualHighlights: ManualHighlight[] = Array.isArray(candidate.manualHighlights)
-      ? candidate.manualHighlights
-          .filter(
-            (m): m is ManualHighlight =>
-              Boolean(m) &&
-              typeof m === 'object' &&
-              typeof (m as ManualHighlight).lineNumber === 'number' &&
-              typeof (m as ManualHighlight).startColumn === 'number' &&
-              typeof (m as ManualHighlight).endColumn === 'number' &&
-              typeof (m as ManualHighlight).text === 'string' &&
-              typeof (m as ManualHighlight).colorIndex === 'number'
-          )
-          .map((m, idx) => ({
-            id: typeof m.id === 'string' && m.id ? m.id : `imp-m-${idx}`,
-            lineNumber: m.lineNumber,
-            startColumn: m.startColumn,
-            endColumn: m.endColumn,
-            text: m.text,
-            colorIndex: m.colorIndex,
-          }))
-      : [];
-
-    const suppressedHighlights: HighlightSpan[] = Array.isArray(
-      candidate.suppressedHighlights
-    )
-      ? candidate.suppressedHighlights
-          .filter(
-            (s): s is HighlightSpan =>
-              Boolean(s) &&
-              typeof s === 'object' &&
-              typeof (s as HighlightSpan).lineNumber === 'number' &&
-              typeof (s as HighlightSpan).startColumn === 'number' &&
-              typeof (s as HighlightSpan).endColumn === 'number' &&
-              typeof (s as HighlightSpan).text === 'string'
-          )
-          .map((s, idx) => ({
-            id: typeof s.id === 'string' && s.id ? s.id : `imp-s-${idx}`,
-            lineNumber: s.lineNumber,
-            startColumn: s.startColumn,
-            endColumn: s.endColumn,
-            text: s.text,
-          }))
-      : [];
+    const fields = coerceWritingFields(candidate);
+    if (!fields) return null;
 
     return {
       id: `writing-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
-      title:
-        typeof candidate.title === 'string' && candidate.title.trim()
-          ? candidate.title.trim()
-          : suggestWritingTitle(candidate.lyrics),
-      lyrics: candidate.lyrics,
-      mode,
-      filterStopwords:
-        typeof candidate.filterStopwords === 'boolean'
-          ? candidate.filterStopwords
-          : true,
-      autoHighlightsEnabled:
-        typeof candidate.autoHighlightsEnabled === 'boolean'
-          ? candidate.autoHighlightsEnabled
-          : true,
-      manualHighlights,
-      suppressedHighlights,
+      ...fields,
       updatedAt: Date.now(),
     };
   } catch {
     return null;
   }
+}
+
+/**
+ * Validates a writing that keeps its identity (e.g. one synced from another
+ * device). Unlike imports, the id and updatedAt are preserved.
+ */
+export function sanitizeStoredWriting(value: unknown): SavedWriting | null {
+  if (!value || typeof value !== 'object') return null;
+  const candidate = value as Record<string, unknown>;
+  if (typeof candidate.id !== 'string' || !candidate.id) return null;
+  if (typeof candidate.updatedAt !== 'number' || !Number.isFinite(candidate.updatedAt)) {
+    return null;
+  }
+  const fields = coerceWritingFields(candidate);
+  if (!fields) return null;
+  return {
+    id: candidate.id,
+    title: fields.title,
+    lyrics: fields.lyrics,
+    mode: fields.mode,
+    filterStopwords: fields.filterStopwords,
+    autoHighlightsEnabled: fields.autoHighlightsEnabled,
+    manualHighlights: fields.manualHighlights,
+    suppressedHighlights: fields.suppressedHighlights,
+    updatedAt: candidate.updatedAt,
+  };
 }
 
 function escapeHtml(input: string): string {

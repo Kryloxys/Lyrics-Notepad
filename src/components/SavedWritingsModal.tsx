@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   Check,
+  Cloud,
+  LogOut,
+  RefreshCw,
   Download,
   FileCode2,
   FolderOpen,
@@ -11,6 +14,8 @@ import {
   X,
 } from 'lucide-react';
 import type { SavedWriting } from '../phonetics/storage';
+import type { DriveSyncState } from '../cloud/useDriveSync';
+import { describeSyncStatus } from './CloudSyncButton';
 
 interface SavedWritingsModalProps {
   isOpen: boolean;
@@ -28,6 +33,7 @@ interface SavedWritingsModalProps {
   onExportWritingJson: (writing: SavedWriting) => void;
   onExportCurrentHtml: () => void;
   onImportJson: (rawJson: string) => boolean;
+  cloudSync: DriveSyncState;
 }
 
 export function SavedWritingsModal({
@@ -46,6 +52,7 @@ export function SavedWritingsModal({
   onExportWritingJson,
   onExportCurrentHtml,
   onImportJson,
+  cloudSync,
 }: SavedWritingsModalProps) {
   const activeWriting =
     savedWritings.find((w) => w.id === activeSavedId) ?? null;
@@ -221,6 +228,87 @@ export function SavedWritingsModal({
             </div>
           </div>
         </form>
+
+        {/* Google Drive Sync */}
+        {cloudSync.status !== 'unconfigured' && (
+          <div
+            className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-5 py-3 border-b border-slate-200 dark:border-[#1E2430]"
+            data-testid="drive-sync-panel"
+          >
+            <div className="min-w-0 flex items-start gap-2">
+              <Cloud
+                className="w-4 h-4 mt-0.5 shrink-0 text-slate-400"
+                aria-hidden="true"
+              />
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-slate-800 dark:text-slate-200">
+                  Google Drive sync
+                </p>
+                <p
+                  className={`text-xs ${
+                    cloudSync.status === 'error' ||
+                    cloudSync.status === 'needs-auth' ||
+                    (cloudSync.status === 'disconnected' && cloudSync.error)
+                      ? 'text-amber-700 dark:text-amber-400'
+                      : 'text-slate-500 dark:text-slate-400'
+                  }`}
+                  data-testid="drive-sync-status"
+                >
+                  {cloudSync.status === 'disconnected' && cloudSync.error
+                    ? cloudSync.error
+                    : cloudSync.status === 'disconnected'
+                    ? 'Keep saved writings in sync on all your devices. Stored privately in your Drive’s app data.'
+                    : cloudSync.status === 'error' && cloudSync.error
+                      ? cloudSync.error
+                      : describeSyncStatus(cloudSync)}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {cloudSync.status === 'disconnected' ||
+              cloudSync.status === 'connecting' ? (
+                <button
+                  type="button"
+                  onClick={cloudSync.connect}
+                  disabled={cloudSync.status === 'connecting'}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-950 hover:opacity-90 disabled:opacity-60 cursor-pointer whitespace-nowrap"
+                >
+                  <Cloud className="w-3.5 h-3.5" aria-hidden="true" />
+                  Connect Google Drive
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={cloudSync.syncNow}
+                    disabled={
+                      cloudSync.status === 'syncing' ||
+                      cloudSync.status === 'offline'
+                    }
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-slate-200 dark:border-[#262E3D] bg-white dark:bg-[#171C26] text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-[#1E2430] disabled:opacity-50 cursor-pointer whitespace-nowrap"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 ${
+                        cloudSync.status === 'syncing' ? 'animate-spin' : ''
+                      }`}
+                      aria-hidden="true"
+                    />
+                    {cloudSync.status === 'needs-auth' ? 'Reconnect' : 'Sync Now'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={cloudSync.disconnect}
+                    title="Stop syncing on this device. Your lyrics stay on this device and in Drive."
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-[#1E2430] cursor-pointer whitespace-nowrap"
+                  >
+                    <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+                    Disconnect
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* Saved List */}
         <div className="flex-1 overflow-y-auto px-5 py-4 space-y-2.5">

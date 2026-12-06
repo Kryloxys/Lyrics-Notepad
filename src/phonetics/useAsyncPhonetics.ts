@@ -11,6 +11,9 @@ export interface AsyncPhoneticsState {
   isReady: boolean;
   isAnalyzing: boolean;
   dictionarySize: number;
+  /** 'cache' means rhyme detection is available offline. */
+  dictionarySource: 'cache' | 'network' | 'fallback' | null;
+  dictionaryWarning: string | null;
   analysis: LyricAnalysisResult | null;
   searchResult: RhymeSearchResult | null;
   isSearching: boolean;
@@ -29,10 +32,18 @@ export function useAsyncPhonetics(): AsyncPhoneticsState {
     mode: RhymeMode;
     filterStopwords: boolean;
   } | null>(null);
+  const lastAnalysisRef = useRef<{
+    text: string;
+    mode: RhymeMode;
+    filterStopwords: boolean;
+  } | null>(null);
 
   const [isReady, setIsReady] = useState(false);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [dictionarySize, setDictionarySize] = useState(0);
+  const [dictionarySource, setDictionarySource] =
+    useState<AsyncPhoneticsState['dictionarySource']>(null);
+  const [dictionaryWarning, setDictionaryWarning] = useState<string | null>(null);
   const [analysis, setAnalysis] = useState<LyricAnalysisResult | null>(null);
   const [searchResult, setSearchResult] = useState<RhymeSearchResult | null>(null);
   const [isSearching, setIsSearching] = useState(false);
@@ -49,10 +60,15 @@ export function useAsyncPhonetics(): AsyncPhoneticsState {
       if (msg.type === 'READY') {
         setIsReady(true);
         setDictionarySize(msg.entryCount);
+        setDictionarySource(msg.source);
+        setDictionaryWarning(msg.warning ?? null);
         setError(null);
 
-        if (pendingAnalysisRef.current) {
-          const { text, mode, filterStopwords } = pendingAnalysisRef.current;
+        // Run the analysis queued during loading, or re-run the latest one
+        // when the dictionary was upgraded (e.g. offline fallback → network).
+        const next = pendingAnalysisRef.current ?? lastAnalysisRef.current;
+        if (next) {
+          const { text, mode, filterStopwords } = next;
           pendingAnalysisRef.current = null;
           const reqId = ++analysisReqIdRef.current;
           setIsAnalyzing(true);
@@ -111,6 +127,7 @@ export function useAsyncPhonetics(): AsyncPhoneticsState {
   const analyze = useCallback(
     (text: string, mode: RhymeMode, filterStopwords: boolean) => {
       if (!workerRef.current) return;
+      lastAnalysisRef.current = { text, mode, filterStopwords };
 
       if (!isReady) {
         pendingAnalysisRef.current = { text, mode, filterStopwords };
@@ -163,6 +180,8 @@ export function useAsyncPhonetics(): AsyncPhoneticsState {
     isReady,
     isAnalyzing,
     dictionarySize,
+    dictionarySource,
+    dictionaryWarning,
     analysis,
     searchResult,
     isSearching,

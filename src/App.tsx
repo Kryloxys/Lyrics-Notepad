@@ -10,8 +10,10 @@ import {
   RotateCcw,
   Sun,
   Trash2,
+  WifiOff,
 } from 'lucide-react';
 import { BeatPlayerBar } from './components/BeatPlayerBar';
+import { CloudSyncButton } from './components/CloudSyncButton';
 import {
   LyricMonacoEditor,
   type LyricMonacoHandle,
@@ -45,6 +47,13 @@ import {
   type SavedWriting,
 } from './phonetics/storage';
 import { useAsyncPhonetics } from './phonetics/useAsyncPhonetics';
+import {
+  mergeLibraries,
+  type DeletedWritings,
+  type MergeResult,
+} from './cloud/library';
+import { useDriveSync } from './cloud/useDriveSync';
+import { useOnlineStatus } from './offline/useOnlineStatus';
 import type {
   HighlightSpan,
   ManualHighlight,
@@ -74,6 +83,7 @@ const STORAGE_KEY_SUPPRESSED = 'cadence.suppressedHighlights.v1';
 const STORAGE_KEY_AUTO = 'cadence.autoHighlights.v1';
 const STORAGE_KEY_SAVED_WRITINGS = 'cadence.savedWritings.v1';
 const STORAGE_KEY_ACTIVE_SAVED_ID = 'cadence.activeSavedId.v1';
+const STORAGE_KEY_DELETED_WRITINGS = 'cadence.deletedWritings.v1';
 
 function slugifyFilename(input: string): string {
   const clean = input
@@ -172,6 +182,22 @@ export default function App() {
     return [];
   });
 
+  // Tombstones for deleted writings, so deletions propagate through cloud sync.
+  const [deletedWritings, setDeletedWritings] = useState<DeletedWritings>(() => {
+    try {
+      const raw = window.localStorage.getItem(STORAGE_KEY_DELETED_WRITINGS);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          return parsed as DeletedWritings;
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+    return {};
+  });
+
   const [activeSavedId, setActiveSavedId] = useState<string | null>(() => {
     try {
       const raw = window.localStorage.getItem(STORAGE_KEY_ACTIVE_SAVED_ID);
@@ -203,9 +229,14 @@ export default function App() {
 
   const editorRef = useRef<LyricMonacoHandle | null>(null);
 
+  const isOnline = useOnlineStatus();
+
   const {
     isReady,
     isAnalyzing,
+    dictionarySource,
+    dictionaryWarning,
+    dictionarySize,
     analysis,
     searchResult,
     isSearching,
@@ -256,6 +287,61 @@ export default function App() {
     [savedWritings, activeSavedId]
   );
 
+  // Latest library state for merging cloud results without stale closures.
+  const savedWritingsRef = useRef(savedWritings);
+  savedWritingsRef.current = savedWritings;
+  const deletedWritingsRef = useRef(deletedWritings);
+  deletedWritingsRef.current = deletedWritings;
+  const activeSavedIdRef = useRef(activeSavedId);
+  activeSavedIdRef.current = activeSavedId;
+
+  const cloudLibrary = useMemo(
+    () => ({ writings: savedWritings, deleted: deletedWritings }),
+    [savedWritings, deletedWritings]
+  );
+
+  // Apply a library merged with Google Drive. It is merged again with the
+  // current state so edits made while the sync was in flight are kept.
+  const applyCloudMerge = useCallback((result: MergeResult) => {
+    const merged = mergeLibraries(
+      { writings: savedWritingsRef.current, deleted: deletedWritingsRef.current },
+      { writings: result.writings, deleted: result.deleted }
+    );
+    if (!merged.localChanged) return;
+
+    savedWritingsRef.current = merged.writings;
+    deletedWritingsRef.current = merged.deleted;
+    setSavedWritings(merged.writings);
+    setDeletedWritings(merged.deleted);
+
+    const activeId = activeSavedIdRef.current;
+    if (!activeId) return;
+    if (merged.removedIds.includes(activeId)) {
+      // Deleted on another device: keep the text here as an unsaved draft.
+      setActiveSavedId(null);
+      return;
+    }
+    if (merged.remoteWonIds.includes(activeId)) {
+      // Edited more recently on another device: show that version.
+      const writing = merged.writings.find((w) => w.id === activeId);
+      if (!writing) return;
+      setFocusedGroupId(null);
+      setMode(writing.mode);
+      setFilterStopwords(writing.filterStopwords);
+      setAutoHighlightsEnabled(writing.autoHighlightsEnabled);
+      setManualHighlights(writing.manualHighlights);
+      setSuppressedHighlights(writing.suppressedHighlights);
+      setLyrics(writing.lyrics);
+      setLyricsVersion((v) => v + 1);
+    }
+  }, []);
+
+  const cloudSync = useDriveSync({
+    library: cloudLibrary,
+    online: isOnline,
+    onMerged: applyCloudMerge,
+  });
+
   // Sync HTML .dark class and persist theme
   useEffect(() => {
     const root = document.documentElement;
@@ -298,6 +384,10 @@ export default function App() {
         STORAGE_KEY_SAVED_WRITINGS,
         JSON.stringify(savedWritings)
       );
+      window.localStorage.setItem(
+        STORAGE_KEY_DELETED_WRITINGS,
+        JSON.stringify(deletedWritings)
+      );
       if (activeSavedId) {
         window.localStorage.setItem(STORAGE_KEY_ACTIVE_SAVED_ID, activeSavedId);
       } else {
@@ -306,7 +396,7 @@ export default function App() {
     } catch {
       // Ignore storage errors
     }
-  }, [savedWritings, activeSavedId]);
+  }, [savedWritings, deletedWritings, activeSavedId]);
 
   // Auto-sync live edits into the active saved writing when open
   useEffect(() => {
@@ -567,6 +657,7 @@ export default function App() {
 
   const handleDeleteWriting = (id: string) => {
     setSavedWritings((prev) => deleteSavedWriting(prev, id));
+    setDeletedWritings((prev) => ({ ...prev, [id]: Date.now() }));
     if (activeSavedId === id) {
       setActiveSavedId(null);
     }
@@ -647,6 +738,20 @@ export default function App() {
           >
             Cadence
           </a>
+          {!isOnline && (
+            <span
+              className="inline-flex items-center gap-1 px-2 py-0.5 text-[11px] font-medium rounded-md bg-slate-500/12 text-slate-600 dark:text-slate-300 border border-slate-500/25 shrink-0"
+              title={
+                dictionarySource === 'fallback'
+                  ? 'You are offline and the rhyme dictionary has not been downloaded yet.'
+                  : 'You are offline. Rhyme detection and saving keep working on this device.'
+              }
+              data-testid="offline-badge"
+            >
+              <WifiOff className="w-3 h-3" aria-hidden="true" />
+              Offline
+            </span>
+          )}
           {activeSavedWriting && (
             <button
               type="button"
@@ -683,6 +788,8 @@ export default function App() {
         </nav>
 
         <div className="flex items-center gap-2 shrink-0">
+          <CloudSyncButton sync={cloudSync} />
+
           <button
             type="button"
             onClick={handleSaveButtonClick}
@@ -826,6 +933,12 @@ export default function App() {
             <div
               className="flex flex-wrap items-center gap-x-2 gap-y-0.5 font-mono tabular-nums"
               data-testid="lyric-summary-stats"
+              data-dictionary-source={dictionarySource ?? ''}
+              title={
+                dictionarySource === 'fallback'
+                  ? undefined
+                  : `CMU dictionary: ${dictionarySize.toLocaleString()} words, stored on this device for offline use`
+              }
             >
               <span className="whitespace-nowrap">{stats.nonEmptyLineCount} lines</span>
               <span aria-hidden="true">·</span>
@@ -834,6 +947,17 @@ export default function App() {
               <span className="whitespace-nowrap">{stats.totalSyllables} syl</span>
               <span aria-hidden="true">·</span>
               <span className="whitespace-nowrap">{stats.rhymeGroupCount} rhyme groups</span>
+              {dictionarySource === 'fallback' && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span
+                    className="text-amber-600 dark:text-amber-400 whitespace-nowrap font-sans"
+                    title={`${dictionaryWarning ?? 'Dictionary unavailable'}. Go online once to download it for offline use.`}
+                  >
+                    Estimated rhymes (dictionary not downloaded yet)
+                  </span>
+                </>
+              )}
               {isAnalyzing && (
                 <>
                   <span aria-hidden="true">·</span>
@@ -1058,6 +1182,7 @@ export default function App() {
         onExportWritingJson={handleExportWritingJson}
         onExportCurrentHtml={handleExportCurrentHtml}
         onImportJson={handleImportJson}
+        cloudSync={cloudSync}
       />
     </div>
   );
