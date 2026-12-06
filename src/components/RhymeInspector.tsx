@@ -1,0 +1,661 @@
+import { useState } from 'react';
+import {
+  Check,
+  Copy,
+  Crosshair,
+  Plus,
+  Search,
+  Volume2,
+  X,
+} from 'lucide-react';
+import { getRhymeColor } from '../phonetics/palette';
+import type {
+  LyricAnalysisResult,
+  RhymeGroup,
+  RhymeSearchResult,
+  WordToken,
+} from '../phonetics/types';
+
+export type InspectorTab = 'families' | 'meter' | 'finder';
+
+interface RhymeInspectorProps {
+  activeTab: InspectorTab;
+  onTabChange: (tab: InspectorTab) => void;
+  analysis: LyricAnalysisResult | null;
+  activeToken: WordToken | null;
+  focusedGroupId: string | null;
+  onToggleFocusGroup: (groupId: string) => void;
+  onClearFocusGroup: () => void;
+  onJumpToRange: (lineNumber: number, startColumn: number, endColumn: number) => void;
+  onRemoveTokenHighlight: (
+    lineNumber: number,
+    startColumn: number,
+    endColumn: number,
+    word: string
+  ) => void;
+  onRemoveGroupHighlights: (group: RhymeGroup) => void;
+  autoHighlightsEnabled: boolean;
+  onClearAllHighlights: () => void;
+  onRestoreAutoHighlights: () => void;
+  searchQuery: string;
+  onSearchQueryChange: (q: string) => void;
+  onSubmitSearch: (q: string) => void;
+  searchResult: RhymeSearchResult | null;
+  isSearching: boolean;
+  isDictionaryReady: boolean;
+  onInsertWord: (word: string) => void;
+  onLoadPreset: () => void;
+}
+
+export function RhymeInspector({
+  activeTab,
+  onTabChange,
+  analysis,
+  activeToken,
+  focusedGroupId,
+  onToggleFocusGroup,
+  onClearFocusGroup,
+  onJumpToRange,
+  onRemoveTokenHighlight,
+  onRemoveGroupHighlights,
+  autoHighlightsEnabled,
+  onClearAllHighlights,
+  onRestoreAutoHighlights,
+  searchQuery,
+  onSearchQueryChange,
+  onSubmitSearch,
+  searchResult,
+  isSearching,
+  isDictionaryReady,
+  onInsertWord,
+  onLoadPreset,
+}: RhymeInspectorProps) {
+  const [copiedWord, setCopiedWord] = useState<string | null>(null);
+
+  const handleCopyWord = async (word: string) => {
+    try {
+      await navigator.clipboard.writeText(word);
+      setCopiedWord(word);
+      window.setTimeout(() => setCopiedWord(null), 1400);
+    } catch {
+      // Clipboard might be unavailable in headless browser; insert fallback is primary
+    }
+  };
+
+  const handleLookupWord = (word: string) => {
+    onSearchQueryChange(word);
+    onSubmitSearch(word);
+    onTabChange('finder');
+  };
+
+  const rhymeGroups = analysis?.rhymeGroups ?? [];
+  const nonEmptyLines = (analysis?.lines ?? []).filter((l) => l.wordCount > 0);
+
+  return (
+    <aside
+      className="flex flex-col h-full bg-white dark:bg-[#12151C] border-t lg:border-t-0 lg:border-l border-slate-200 dark:border-[#1E2430]"
+      aria-label="Phonetic Inspector and Rhyme Finder"
+    >
+      {/* Inspector Tab Bar */}
+      <div
+        className="flex items-center gap-1 px-4 pt-3 pb-2 border-b border-slate-200 dark:border-[#1E2430]"
+        role="tablist"
+        aria-label="Inspector Views"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'families'}
+          onClick={() => onTabChange('families')}
+          className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            activeTab === 'families'
+              ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-950'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+          }`}
+        >
+          Rhyme Families
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'meter'}
+          onClick={() => onTabChange('meter')}
+          className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            activeTab === 'meter'
+              ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-950'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+          }`}
+        >
+          Line Meter
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeTab === 'finder'}
+          onClick={() => onTabChange('finder')}
+          className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+            activeTab === 'finder'
+              ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-950'
+              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+          }`}
+        >
+          Rhyme Finder
+        </button>
+      </div>
+
+      {/* Tab Content */}
+      <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5">
+        {activeTab === 'families' && (
+          <>
+            {/* Active Word Phonetic Readout */}
+            {activeToken && (
+              <section
+                aria-label="Active word phonetics"
+                className="pb-4 border-b border-slate-200 dark:border-[#1E2430]"
+              >
+                <div className="flex items-baseline justify-between gap-3">
+                  <div className="flex items-baseline gap-2.5 min-w-0">
+                    <h2 className="text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-100 truncate">
+                      {activeToken.word}
+                    </h2>
+                    <span className="text-xs text-slate-500 dark:text-slate-400 whitespace-nowrap">
+                      {activeToken.entry.syllables}{' '}
+                      {activeToken.entry.syllables === 1 ? 'syl' : 'syls'}
+                      {' · '}
+                      {activeToken.entry.source === 'cmu' ? 'CMU' : 'Estimated'}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-3 shrink-0">
+                    {activeToken.rhymeGroupId !== null && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onRemoveTokenHighlight(
+                            activeToken.lineNumber,
+                            activeToken.startColumn,
+                            activeToken.endColumn,
+                            activeToken.word
+                          )
+                        }
+                        className="text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 whitespace-nowrap cursor-pointer"
+                      >
+                        Remove Highlight
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleLookupWord(activeToken.normalized)}
+                      className="text-xs font-medium text-amber-600 dark:text-amber-400 hover:underline whitespace-nowrap cursor-pointer"
+                    >
+                      Find Rhymes
+                    </button>
+                  </div>
+                </div>
+
+                <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-mono tabular-nums text-slate-600 dark:text-slate-300">
+                  <span>/{activeToken.entry.phonemes.join(' ')}/</span>
+                  <span aria-hidden="true" className="text-slate-400">
+                    ·
+                  </span>
+                  <span className="text-slate-500 dark:text-slate-400">
+                    Tail: {activeToken.entry.rhymeTail}
+                  </span>
+                  <span aria-hidden="true" className="text-slate-400">
+                    ·
+                  </span>
+                  <span className="text-slate-500 dark:text-slate-400">
+                    {activeToken.entry.stressPattern}
+                  </span>
+                </div>
+              </section>
+            )}
+
+            {/* Active Focus Filter Notice */}
+            {focusedGroupId && (
+              <div className="flex items-center justify-between gap-3 px-3 py-2 rounded-lg bg-slate-100 dark:bg-[#171C26] border border-slate-200 dark:border-[#262E3D] text-xs">
+                <span className="text-slate-700 dark:text-slate-200">
+                  Isolating one rhyme family in editor
+                </span>
+                <button
+                  type="button"
+                  onClick={onClearFocusGroup}
+                  className="inline-flex items-center gap-1 font-medium text-slate-900 dark:text-slate-100 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" aria-hidden="true" />
+                  Show All
+                </button>
+              </div>
+            )}
+
+            {/* Empty / Populated Rhyme Group List */}
+            {!analysis || analysis.stats.wordCount === 0 ? (
+              <div className="py-10 text-center space-y-3">
+                <p className="text-sm font-medium text-slate-800 dark:text-slate-200">
+                  Start writing lyrics in the editor
+                </p>
+                <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400 max-w-xs mx-auto">
+                  Phonetic rhyme families, ARPAbet pronunciations, and syllable
+                  counts will highlight asynchronously as you type.
+                </p>
+                <button
+                  type="button"
+                  onClick={onLoadPreset}
+                  className="mt-2 inline-flex items-center px-4 py-2 text-xs font-medium rounded-lg bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-950 hover:opacity-90 transition-opacity cursor-pointer"
+                >
+                  Load Sample Lyrics
+                </button>
+              </div>
+            ) : rhymeGroups.length === 0 ? (
+              <div className="py-8 text-center space-y-2.5">
+                <p className="text-sm font-medium text-slate-800 dark:text-slate-200">
+                  {!autoHighlightsEnabled
+                    ? 'Highlights cleared'
+                    : 'No rhyme pairs in this mode yet'}
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 max-w-xs mx-auto">
+                  {!autoHighlightsEnabled
+                    ? 'Select words, lines, or sections in the editor to highlight manually, or restore automatic rhyme detection.'
+                    : 'Add a matching word, select text to add a manual highlight, or switch to Assonance mode.'}
+                </p>
+                {!autoHighlightsEnabled && (
+                  <button
+                    type="button"
+                    onClick={onRestoreAutoHighlights}
+                    className="mt-1 inline-flex items-center px-3.5 py-1.5 text-xs font-medium rounded-lg bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-950 hover:opacity-90 cursor-pointer"
+                  >
+                    Restore Auto Highlights
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2 text-xs text-slate-500 dark:text-slate-400">
+                  <span>
+                    {rhymeGroups.length}{' '}
+                    {rhymeGroups.length === 1 ? 'highlight group' : 'highlight groups'}
+                  </span>
+                  <div className="flex items-center gap-3">
+                    {!autoHighlightsEnabled && (
+                      <button
+                        type="button"
+                        onClick={onRestoreAutoHighlights}
+                        className="font-medium text-amber-600 dark:text-amber-400 hover:underline cursor-pointer"
+                      >
+                        Restore Auto
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={onClearAllHighlights}
+                      className="font-medium hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer"
+                    >
+                      Clear All
+                    </button>
+                  </div>
+                </div>
+                <div className="divide-y divide-slate-200 dark:divide-[#1E2430]">
+                {rhymeGroups.map((group) => {
+                  const color = getRhymeColor(group.colorIndex);
+                  const isFocused = focusedGroupId === group.id;
+
+                  return (
+                    <section
+                      key={group.id}
+                      className="py-3.5 first:pt-0 last:pb-0 space-y-2.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span
+                            className={`w-2.5 h-2.5 rounded-sm shrink-0 ${color.swatchClass}`}
+                            aria-hidden="true"
+                          />
+                          <span className="font-mono text-xs font-semibold text-slate-900 dark:text-slate-100 truncate">
+                            {group.isCustom ? group.displayTail : `-${group.displayTail}`}
+                          </span>
+                          <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums whitespace-nowrap">
+                            {group.occurrences}{' '}
+                            {group.occurrences === 1 ? 'match' : 'matches'}
+                            {!group.isCustom &&
+                              ` · ${group.syllables} ${
+                                group.syllables === 1 ? 'syl' : 'syls'
+                              }`}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => onToggleFocusGroup(group.id)}
+                            aria-pressed={isFocused}
+                            aria-label={
+                              isFocused
+                                ? `Unfocus rhyme family ${group.displayTail}`
+                                : `Focus rhyme family ${group.displayTail}`
+                            }
+                            className={`inline-flex items-center gap-1 px-2 py-1 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                              isFocused
+                                ? 'bg-amber-500 text-slate-950'
+                                : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 hover:bg-slate-100 dark:hover:bg-[#1A202C]'
+                            }`}
+                          >
+                            <Crosshair className="w-3 h-3" aria-hidden="true" />
+                            {isFocused ? 'Focused' : 'Focus'}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => onRemoveGroupHighlights(group)}
+                            aria-label={`Remove all highlights in ${group.displayTail}`}
+                            title="Remove all highlights in this group"
+                            className="p-1 rounded-md text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-slate-100 dark:hover:bg-[#1A202C] transition-colors cursor-pointer"
+                          >
+                            <X className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap gap-1.5">
+                        {group.tokens.map((tok) => (
+                          <div
+                            key={tok.id}
+                            className={`inline-flex items-center rounded-md border overflow-hidden transition-colors ${color.chipClass}`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onJumpToRange(
+                                  tok.lineNumber,
+                                  tok.startColumn,
+                                  tok.endColumn
+                                )
+                              }
+                              className="inline-flex items-baseline gap-1.5 pl-2.5 pr-1.5 py-1 text-xs font-medium cursor-pointer"
+                              title={`Jump to line ${tok.lineNumber}`}
+                            >
+                              <span>{tok.word}</span>
+                              <span className="text-[11px] opacity-70 font-mono tabular-nums">
+                                L{tok.lineNumber}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onRemoveTokenHighlight(
+                                  tok.lineNumber,
+                                  tok.startColumn,
+                                  tok.endColumn,
+                                  tok.word
+                                )
+                              }
+                              aria-label={`Remove highlight from ${tok.word} on line ${tok.lineNumber}`}
+                              title={`Remove highlight from "${tok.word}"`}
+                              className="pr-1.5 pl-1 py-1 opacity-60 hover:opacity-100 cursor-pointer"
+                            >
+                              <X className="w-3 h-3" aria-hidden="true" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </section>
+                  );
+                })}
+                </div>
+              </div>
+            )}
+          </>
+        )}
+
+        {activeTab === 'meter' && (
+          <>
+            {nonEmptyLines.length === 0 ? (
+              <div className="py-10 text-center space-y-2">
+                <p className="text-sm font-medium text-slate-800 dark:text-slate-200">
+                  No lyric lines analyzed yet
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Type lines in the editor to inspect syllable counts and stress
+                  cadence.
+                </p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200 dark:border-[#1E2430] text-xs font-medium text-slate-500 dark:text-slate-400">
+                      <th className="py-2 pr-3 font-medium">Line</th>
+                      <th className="py-2 pr-3 font-medium text-right">Syl</th>
+                      <th className="py-2 pr-3 font-medium">End Word</th>
+                      <th className="py-2 font-medium">Stress Cadence</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-[#1A202C] text-xs">
+                    {nonEmptyLines.map((line) => {
+                      const color =
+                        line.endColorIndex !== null
+                          ? getRhymeColor(line.endColorIndex)
+                          : null;
+                      return (
+                        <tr
+                          key={line.lineNumber}
+                          className="hover:bg-slate-50 dark:hover:bg-[#171C26] transition-colors"
+                        >
+                          <td className="py-2.5 pr-3 font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                            <button
+                              type="button"
+                              onClick={() => onJumpToRange(line.lineNumber, 1, 1)}
+                              className="hover:text-amber-600 dark:hover:text-amber-400 cursor-pointer"
+                            >
+                              {String(line.lineNumber).padStart(2, '0')}
+                            </button>
+                          </td>
+                          <td className="py-2.5 pr-3 font-mono tabular-nums text-right font-semibold text-slate-900 dark:text-slate-100">
+                            {line.syllables}
+                          </td>
+                          <td className="py-2.5 pr-3 whitespace-nowrap">
+                            {line.endWord ? (
+                              <span className="inline-flex items-center gap-1.5 font-medium text-slate-800 dark:text-slate-200">
+                                {color && (
+                                  <span
+                                    className={`w-2 h-2 rounded-xs shrink-0 ${color.swatchClass}`}
+                                    aria-hidden="true"
+                                  />
+                                )}
+                                {line.endWord}
+                              </span>
+                            ) : (
+                              '—'
+                            )}
+                          </td>
+                          <td className="py-2.5 font-mono text-[11px] text-slate-500 dark:text-slate-400 truncate max-w-[160px]">
+                            {line.stressPattern}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </>
+        )}
+
+        {activeTab === 'finder' && (
+          <div className="space-y-4">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                onSubmitSearch(searchQuery);
+              }}
+              className="space-y-1.5"
+            >
+              <label
+                htmlFor="cmu-rhyme-search"
+                className="block text-xs font-medium text-slate-700 dark:text-slate-300"
+              >
+                Lookup CMU Dictionary Rhymes
+              </label>
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1">
+                  <Search
+                    className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                    aria-hidden="true"
+                  />
+                  <input
+                    id="cmu-rhyme-search"
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => {
+                      onSearchQueryChange(e.target.value);
+                      onSubmitSearch(e.target.value);
+                    }}
+                    placeholder="Enter a word (e.g. midnight, melody)"
+                    className="w-full pl-8 pr-3 py-2 text-xs rounded-lg bg-slate-50 dark:bg-[#0B0D11] border border-slate-200 dark:border-[#262E3D] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-500/50"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={!isDictionaryReady || !searchQuery.trim()}
+                  className="px-3.5 py-2 text-xs font-medium rounded-lg bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-950 disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Lookup
+                </button>
+              </div>
+            </form>
+
+            {isSearching && (
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Searching CMU Pronouncing Dictionary...
+              </p>
+            )}
+
+            {!searchResult && !isSearching && (
+              <div className="py-6 space-y-3">
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Search any English word to inspect its ARPAbet transcription and
+                  insert perfect or slant rhymes directly at your cursor.
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {['midnight', 'melody', 'static', 'horizon', 'cadence'].map(
+                    (sample) => (
+                      <button
+                        key={sample}
+                        type="button"
+                        onClick={() => handleLookupWord(sample)}
+                        className="px-2.5 py-1 text-xs font-medium rounded-md border border-slate-200 dark:border-[#262E3D] text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#171C26] cursor-pointer"
+                      >
+                        {sample}
+                      </button>
+                    )
+                  )}
+                </div>
+              </div>
+            )}
+
+            {searchResult && searchResult.entry && (
+              <div className="space-y-5">
+                {/* Word Phonetic Breakdown */}
+                <div className="pb-3.5 border-b border-slate-200 dark:border-[#1E2430] space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Volume2
+                        className="w-3.5 h-3.5 text-amber-500 shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                        {searchResult.entry.word}
+                      </span>
+                    </div>
+                    <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                      {searchResult.entry.syllables}{' '}
+                      {searchResult.entry.syllables === 1 ? 'syllable' : 'syllables'}
+                      {' · '}
+                      {searchResult.entry.source === 'cmu'
+                        ? 'CMU Dictionary'
+                        : 'Estimated'}
+                    </span>
+                  </div>
+                  <p className="text-xs font-mono text-slate-600 dark:text-slate-300">
+                    /{searchResult.entry.phonemes.join(' ')}/ · Tail:{' '}
+                    {searchResult.entry.rhymeTail}
+                  </p>
+                </div>
+
+                {/* Perfect Rhymes */}
+                <section className="space-y-2">
+                  <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                    Perfect Rhymes ({searchResult.perfectRhymes.length})
+                  </h3>
+                  {searchResult.perfectRhymes.length === 0 ? (
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      No exact multi-syllable tail matches in CMU; see slant
+                      rhymes below.
+                    </p>
+                  ) : (
+                    <div className="flex flex-wrap gap-1.5">
+                      {searchResult.perfectRhymes.map((item) => (
+                        <div
+                          key={item.word}
+                          className="inline-flex items-center rounded-md border border-slate-200 dark:border-[#262E3D] bg-slate-50 dark:bg-[#171C26] overflow-hidden"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => onInsertWord(item.word)}
+                            className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-amber-500/15 hover:text-amber-600 dark:hover:text-amber-300 transition-colors cursor-pointer"
+                            title={`Insert "${item.word}" at cursor (${item.syllables} syl)`}
+                          >
+                            <Plus className="w-3 h-3 opacity-60" aria-hidden="true" />
+                            <span>{item.word}</span>
+                            <span className="text-[10px] font-mono tabular-nums text-slate-400">
+                              {item.syllables}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleCopyWord(item.word)}
+                            aria-label={`Copy ${item.word}`}
+                            className="px-1.5 py-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 border-l border-slate-200 dark:border-[#262E3D] cursor-pointer"
+                          >
+                            {copiedWord === item.word ? (
+                              <Check className="w-3 h-3 text-emerald-500" aria-hidden="true" />
+                            ) : (
+                              <Copy className="w-3 h-3" aria-hidden="true" />
+                            )}
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+
+                {/* Slant & Near Rhymes */}
+                {searchResult.slantRhymes.length > 0 && (
+                  <section className="space-y-2 pt-2 border-t border-slate-200 dark:border-[#1E2430]">
+                    <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                      Slant &amp; Assonance Rhymes ({searchResult.slantRhymes.length})
+                    </h3>
+                    <div className="flex flex-wrap gap-1.5">
+                      {searchResult.slantRhymes.map((item) => (
+                        <button
+                          key={item.word}
+                          type="button"
+                          onClick={() => onInsertWord(item.word)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded-md border border-slate-200 dark:border-[#262E3D] text-slate-700 dark:text-slate-300 hover:bg-amber-500/15 hover:border-amber-500/40 transition-colors cursor-pointer"
+                          title={`Insert "${item.word}" (${item.rhymeTail})`}
+                        >
+                          <span>{item.word}</span>
+                          <span className="text-[10px] font-mono tabular-nums text-slate-400">
+                            {item.syllables}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </aside>
+  );
+}
