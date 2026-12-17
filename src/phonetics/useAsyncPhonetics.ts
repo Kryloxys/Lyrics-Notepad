@@ -6,6 +6,7 @@ import type {
   WorkerRequest,
   WorkerResponse,
 } from './types';
+import type { AdvancedRhymeSettings } from './rhymePattern';
 
 export interface AsyncPhoneticsState {
   isReady: boolean;
@@ -19,7 +20,7 @@ export interface AsyncPhoneticsState {
   isSearching: boolean;
   error: string | null;
   analyze: (text: string, mode: RhymeMode, filterStopwords: boolean) => void;
-  searchRhymes: (query: string) => void;
+  searchRhymes: (query: string, settings?: AdvancedRhymeSettings) => void;
 }
 
 export function useAsyncPhonetics(): AsyncPhoneticsState {
@@ -156,25 +157,42 @@ export function useAsyncPhonetics(): AsyncPhoneticsState {
     [isReady]
   );
 
-  const searchRhymes = useCallback((query: string) => {
-    const worker = workerRef.current;
-    if (!worker) return;
-    const trimmed = query.trim();
-    if (!trimmed) {
-      ++searchReqIdRef.current;
-      setSearchResult(null);
-      setIsSearching(false);
-      return;
-    }
-    const reqId = ++searchReqIdRef.current;
-    setIsSearching(true);
-    worker.postMessage({
-      type: 'FIND_RHYMES',
-      requestId: reqId,
-      query: trimmed,
-      limit: 48,
-    } satisfies WorkerRequest);
-  }, []);
+  const searchDebounceRef = useRef<number | null>(null);
+
+  const searchRhymes = useCallback(
+    (query: string, settings?: AdvancedRhymeSettings) => {
+      const worker = workerRef.current;
+      if (!worker) return;
+      if (searchDebounceRef.current !== null) {
+        window.clearTimeout(searchDebounceRef.current);
+        searchDebounceRef.current = null;
+      }
+      const trimmed = query.trim();
+      if (!trimmed) {
+        ++searchReqIdRef.current;
+        setSearchResult(null);
+        setIsSearching(false);
+        return;
+      }
+      const reqId = ++searchReqIdRef.current;
+      setIsSearching(true);
+      const send = () =>
+        worker.postMessage({
+          type: 'FIND_RHYMES',
+          requestId: reqId,
+          query: trimmed,
+          limit: 48,
+          settings,
+        } satisfies WorkerRequest);
+      // Advanced searches scan the whole dictionary, so wait for typing to pause.
+      if (settings && settings.preset !== 'classic') {
+        searchDebounceRef.current = window.setTimeout(send, 140);
+      } else {
+        send();
+      }
+    },
+    []
+  );
 
   return {
     isReady,

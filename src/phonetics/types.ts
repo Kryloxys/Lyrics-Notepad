@@ -1,3 +1,5 @@
+import type { AdvancedRhymeSettings, RhymeType } from './rhymePattern';
+
 export type RhymeMode = 'internal' | 'end' | 'multisyllable' | 'assonance';
 
 export interface PhonemeEntry {
@@ -102,6 +104,23 @@ export interface RhymeSearchResult {
   entry: PhonemeEntry | null;
   perfectRhymes: RhymeSuggestion[];
   slantRhymes: RhymeSuggestion[];
+  /** Present when the search ran with advanced (non-classic) settings. */
+  advanced?: AdvancedRhymeResult | null;
+}
+
+export interface AdvancedRhymeMatch {
+  word: string;
+  syllables: number;
+  phonemes: string[];
+  type: RhymeType;
+}
+
+export interface AdvancedRhymeResult {
+  /** The sound pattern the candidates were matched against. */
+  pattern: string[];
+  /** Number of matches after exclusions, before truncation. */
+  total: number;
+  matches: AdvancedRhymeMatch[];
 }
 
 export type WorkerRequest =
@@ -120,6 +139,7 @@ export type WorkerRequest =
       requestId: number;
       query: string;
       limit?: number;
+      settings?: AdvancedRhymeSettings;
     };
 
 export type WorkerResponse =
