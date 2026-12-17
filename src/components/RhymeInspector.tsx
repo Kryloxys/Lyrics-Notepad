@@ -9,6 +9,7 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
+import { ScrollArea } from './ScrollArea';
 import {
   AdvancedRhymeSettingsPanel,
   RHYME_TYPE_LABELS,
@@ -197,7 +198,8 @@ export function RhymeInspector({
       </div>
 
       {/* Tab Content */}
-      <div className="flex-1 overflow-y-auto px-5 py-4 space-y-5">
+      <ScrollArea>
+      <div className="pl-5 pr-2 py-4 space-y-5">
         {activeTab === 'families' && (
           <>
             {/* Active Word Phonetic Readout */}
@@ -813,6 +815,7 @@ export function RhymeInspector({
           </div>
         )}
       </div>
+      </ScrollArea>
     </aside>
   );
 }
