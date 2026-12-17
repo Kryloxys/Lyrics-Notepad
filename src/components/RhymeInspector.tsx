@@ -1,19 +1,23 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import {
   Check,
   Copy,
   Crosshair,
   Plus,
   Search,
-  SlidersHorizontal,
   Volume2,
   X,
 } from 'lucide-react';
 import { ScrollArea } from './ScrollArea';
 import {
-  AdvancedRhymeSettingsPanel,
+  ChipSelect,
+  GROUP_BY_OPTIONS,
+  groupMatches,
+  PronunciationPicker,
   RHYME_TYPE_LABELS,
-  RhymePresetChips,
+  RhymeDials,
+  RhymeFilterRow,
+  SearchModeSelect,
 } from './AdvancedRhymeSettingsPanel';
 import type { AdvancedRhymeSettings, RhymeType } from '../phonetics/rhymePattern';
 import { getRhymeColor } from '../phonetics/palette';
@@ -55,20 +59,24 @@ interface RhymeInspectorProps {
   onLoadPreset: () => void;
   rhymeSettings: AdvancedRhymeSettings;
   onRhymeSettingsChange: (next: AdvancedRhymeSettings) => void;
+  /** Picks which of the searched word's pronunciations the finder matches. */
+  onPronunciationsChange: (used: number[]) => void;
   /** Phones only: closes the slide-in panel. */
   onClosePanel?: () => void;
 }
 
-const TYPE_BADGE: Record<RhymeType, string> = {
-  identical: 'bg-slate-500/15 text-slate-500 dark:text-slate-300',
-  perfect: 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
-  slant: 'bg-sky-500/15 text-sky-700 dark:text-sky-300',
-  assonance: 'bg-violet-500/15 text-violet-700 dark:text-violet-300',
-  consonance: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
-  other: 'bg-slate-500/15 text-slate-600 dark:text-slate-400',
+const TYPE_DOT: Record<RhymeType, string> = {
+  identical: 'bg-slate-400',
+  perfect: 'bg-amber-500',
+  slant: 'bg-sky-500',
+  assonance: 'bg-violet-500',
+  consonance: 'bg-emerald-500',
+  other: 'bg-slate-300 dark:bg-slate-600',
 };
 
-const GROUP_PAGE = 24;
+const LEGEND_TYPES: RhymeType[] = ['perfect', 'slant', 'assonance', 'consonance', 'other'];
+
+const GROUP_PAGE = 40;
 
 export function RhymeInspector({
   activeTab,
@@ -94,27 +102,22 @@ export function RhymeInspector({
   onLoadPreset,
   rhymeSettings,
   onRhymeSettingsChange,
+  onPronunciationsChange,
   onClosePanel,
 }: RhymeInspectorProps) {
   const [copiedWord, setCopiedWord] = useState<string | null>(null);
-  const [showAdvanced, setShowAdvanced] = useState(false);
-  const [expandedGroups, setExpandedGroups] = useState<Record<number, number>>({});
+  const [expandedGroups, setExpandedGroups] = useState<Record<string, number>>({});
 
   const advanced = searchResult?.advanced ?? null;
-  const advancedGroups = useMemo(() => {
-    if (!advanced) return [];
-    const bySyl = new Map<number, typeof advanced.matches>();
-    for (const m of advanced.matches) {
-      const list = bySyl.get(m.syllables);
-      if (list) list.push(m);
-      else bySyl.set(m.syllables, [m]);
-    }
-    return [...bySyl.entries()].sort((a, b) => a[0] - b[0]);
-  }, [advanced]);
+  const isClassic = rhymeSettings.preset === 'classic';
+  const advancedGroups = useMemo(
+    () => (advanced ? groupMatches(advanced.matches, rhymeSettings.groupBy) : []),
+    [advanced, rhymeSettings.groupBy]
+  );
 
   useEffect(() => {
     setExpandedGroups({});
-  }, [advanced]);
+  }, [advanced, rhymeSettings.groupBy]);
 
   const handleCopyWord = async (word: string) => {
     try {
@@ -535,22 +538,19 @@ export function RhymeInspector({
         )}
 
         {activeTab === 'finder' && (
-          <div className="space-y-4">
+          <div className="space-y-3">
             <form
               onSubmit={(e) => {
                 e.preventDefault();
                 onSubmitSearch(searchQuery);
               }}
-              className="space-y-1.5"
+              className="space-y-2"
             >
-              <label
-                htmlFor="cmu-rhyme-search"
-                className="block text-xs font-medium text-slate-700 dark:text-slate-300"
-              >
-                Lookup CMU Dictionary Rhymes
+              <label htmlFor="cmu-rhyme-search" className="sr-only">
+                Word to find rhymes for
               </label>
               <div className="flex items-center gap-2">
-                <div className="relative flex-1">
+                <div className="relative flex-1 min-w-0">
                   <Search
                     className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
                     aria-hidden="true"
@@ -563,7 +563,7 @@ export function RhymeInspector({
                       onSearchQueryChange(e.target.value);
                       onSubmitSearch(e.target.value);
                     }}
-                    placeholder="Enter a word (e.g. midnight, melody)"
+                    placeholder="Find rhymes for… (e.g. midnight)"
                     className="w-full pl-8 pr-3 py-2 text-xs rounded-lg bg-slate-50 dark:bg-[#0B0D11] border border-slate-200 dark:border-[#262E3D] text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-amber-500/50"
                   />
                 </div>
@@ -572,33 +572,42 @@ export function RhymeInspector({
                   disabled={!isDictionaryReady || !searchQuery.trim()}
                   className="px-3.5 py-2 text-xs font-medium rounded-lg bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-950 disabled:opacity-40 whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  Lookup
+                  Search
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setShowAdvanced((v) => !v)}
-                  aria-expanded={showAdvanced}
-                  aria-controls="advanced-rhyme-settings"
-                  title="Advanced rhyme settings"
-                  className={`inline-flex items-center gap-1 px-2.5 py-2 text-xs font-medium rounded-lg border whitespace-nowrap shrink-0 cursor-pointer ${
-                    showAdvanced || rhymeSettings.preset === 'custom'
-                      ? 'border-amber-500 bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                      : 'border-slate-200 dark:border-[#262E3D] text-slate-700 dark:text-slate-300'
-                  }`}
-                >
-                  <SlidersHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
-                  Advanced
-                </button>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <SearchModeSelect settings={rhymeSettings} onChange={onRhymeSettingsChange} />
+                {!isClassic && (
+                  <ChipSelect
+                    label="Group by"
+                    value={rhymeSettings.groupBy}
+                    options={GROUP_BY_OPTIONS}
+                    onChange={(v) =>
+                      onRhymeSettingsChange({ ...rhymeSettings, groupBy: v as AdvancedRhymeSettings['groupBy'] })
+                    }
+                  />
+                )}
               </div>
             </form>
 
-            <RhymePresetChips settings={rhymeSettings} onChange={onRhymeSettingsChange} />
-
-            {showAdvanced && (
-              <AdvancedRhymeSettingsPanel
-                settings={rhymeSettings}
-                onChange={onRhymeSettingsChange}
-              />
+            {!isClassic && (
+              <>
+                {advanced && advanced.pronunciations.length > 0 && (
+                  <PronunciationPicker
+                    pronunciations={advanced.pronunciations}
+                    used={advanced.used}
+                    onChange={onPronunciationsChange}
+                  />
+                )}
+                <RhymeFilterRow settings={rhymeSettings} onChange={onRhymeSettingsChange} />
+                <RhymeDials settings={rhymeSettings} onChange={onRhymeSettingsChange} />
+              </>
+            )}
+            {isClassic && (
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Classic shows the original perfect and slant lists. Pick another
+                search to use the filters and sound dials.
+              </p>
             )}
 
             {isSearching && (
@@ -631,80 +640,99 @@ export function RhymeInspector({
             )}
 
             {searchResult && searchResult.entry && advanced && (
-              <div className="space-y-4">
-                <div className="pb-3 border-b border-slate-200 dark:border-[#1E2430] space-y-1">
+              <div className="space-y-3">
+                <div className="pt-1 pb-2 border-b border-slate-200 dark:border-[#1E2430] space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
                       <Volume2 className="w-3.5 h-3.5 text-amber-500 shrink-0" aria-hidden="true" />
-                      <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      <span className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
                         {searchResult.entry.word}
                       </span>
+                      <span className="text-[11px] font-mono text-amber-600 dark:text-amber-400 truncate">
+                        {advanced.pattern.length ? advanced.pattern.join(' ') : '(empty)'}
+                      </span>
                     </div>
-                    <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                      {advanced.total} {advanced.total === 1 ? 'match' : 'matches'}
+                    <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums shrink-0">
+                      {advanced.total} {advanced.total === 1 ? 'word' : 'words'}
                     </span>
                   </div>
-                  <p className="text-xs font-mono text-slate-600 dark:text-slate-300">
-                    /{searchResult.entry.phonemes.join(' ')}/ · Pattern:{' '}
-                    <span className="text-amber-600 dark:text-amber-400">
-                      {advanced.pattern.length ? advanced.pattern.join(' ') : '(empty)'}
-                    </span>
-                  </p>
+                  <div className="flex flex-wrap gap-x-2.5 gap-y-0.5 text-[10.5px] text-slate-500 dark:text-slate-400">
+                    {LEGEND_TYPES.map((t) => (
+                      <span key={t} className="inline-flex items-center gap-1">
+                        <span className={`w-1.5 h-1.5 rounded-full ${TYPE_DOT[t]}`} aria-hidden="true" />
+                        {RHYME_TYPE_LABELS[t]}
+                      </span>
+                    ))}
+                    <span className="font-semibold text-slate-600 dark:text-slate-300">bold = common</span>
+                  </div>
                 </div>
 
                 {advanced.pattern.length === 0 && (
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    These settings remove every sound from the pattern. Turn
-                    consonants or vowels back on in Advanced settings.
+                    These dials remove every sound from the pattern. Turn
+                    consonants or vowels back on in Sound dials.
                   </p>
                 )}
                 {advanced.pattern.length > 0 && advanced.total === 0 && (
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    No words match these settings. Try loosening a match or
-                    allowing extra sounds.
+                    No words match. Try a looser search, include rare words, or
+                    allow extra sounds in Sound dials.
                   </p>
                 )}
 
-                {advancedGroups.map(([syllables, items]) => {
-                  const shown = expandedGroups[syllables] ?? GROUP_PAGE;
+                {advancedGroups.map(({ key, label, items }) => {
+                  const shown = expandedGroups[key] ?? GROUP_PAGE;
                   return (
-                    <section key={syllables} className="space-y-1.5">
-                      <h3 className="text-[11px] font-medium uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                        {syllables} {syllables === 1 ? 'syllable' : 'syllables'} · {items.length}
+                    <section key={key} className="space-y-1">
+                      <h3 className="text-[11px] font-medium text-slate-500 dark:text-slate-400 font-mono">
+                        {label} <span className="text-slate-400 dark:text-slate-500">({items.length})</span>
                       </h3>
-                      <div className="flex flex-wrap gap-1.5">
-                        {items.slice(0, shown).map((item) => (
-                          <button
-                            key={item.word}
-                            type="button"
-                            onClick={() => onInsertWord(item.word)}
-                            title={`Insert "${item.word}" /${item.phonemes.join(' ')}/`}
-                            className="inline-flex items-center gap-1.5 px-2 py-1 text-xs font-medium rounded-md border border-slate-200 dark:border-[#262E3D] bg-slate-50 dark:bg-[#171C26] text-slate-800 dark:text-slate-200 hover:border-amber-500/50 transition-colors cursor-pointer"
-                          >
-                            <span>{item.word}</span>
-                            <span className={`text-[9.5px] px-1 rounded-sm ${TYPE_BADGE[item.type]}`}>
-                              {RHYME_TYPE_LABELS[item.type].toLowerCase()}
-                            </span>
-                          </button>
+                      <p className="text-[13px] leading-relaxed text-slate-800 dark:text-slate-200">
+                        {items.slice(0, shown).map((item, i) => (
+                          <Fragment key={item.word}>
+                          <span className="whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => onInsertWord(item.word)}
+                              title={`Insert "${item.word}" · ${RHYME_TYPE_LABELS[item.type].toLowerCase()} · /${item.phonemes.join(' ')}/`}
+                              className={`inline-flex items-baseline gap-1 rounded hover:bg-amber-500/15 hover:text-amber-700 dark:hover:text-amber-300 cursor-pointer ${
+                                item.rank !== undefined && item.rank <= 3000
+                                  ? 'font-semibold'
+                                  : item.rank === undefined
+                                    ? 'text-slate-400 dark:text-slate-500'
+                                    : ''
+                              }`}
+                            >
+                              <span
+                                className={`w-1.5 h-1.5 rounded-full self-center shrink-0 ${TYPE_DOT[item.type]}`}
+                                aria-hidden="true"
+                              />
+                              {item.word}
+                            </button>
+                            {i < Math.min(shown, items.length) - 1 && (
+                              <span className="text-slate-300 dark:text-slate-600">,</span>
+                            )}
+                          </span>{' '}
+                          </Fragment>
                         ))}
                         {items.length > shown && (
                           <button
                             type="button"
                             onClick={() =>
-                              setExpandedGroups((g) => ({ ...g, [syllables]: shown + GROUP_PAGE * 2 }))
+                              setExpandedGroups((g) => ({ ...g, [key]: shown + GROUP_PAGE * 2 }))
                             }
-                            className="px-2 py-1 text-xs font-medium rounded-md border border-dashed border-slate-300 dark:border-[#262E3D] text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer"
+                            className="ml-1.5 text-[11px] font-medium text-amber-600 dark:text-amber-400 hover:underline cursor-pointer"
                           >
-                            Show more ({items.length - shown})
+                            +{items.length - shown} more
                           </button>
                         )}
-                      </div>
+                      </p>
                     </section>
                   );
                 })}
                 {advanced.total > advanced.matches.length && (
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Showing the closest {advanced.matches.length} of {advanced.total} matches.
+                    Showing the closest {advanced.matches.length} of {advanced.total} words.
                   </p>
                 )}
               </div>

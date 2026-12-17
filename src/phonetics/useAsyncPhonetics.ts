@@ -20,7 +20,7 @@ export interface AsyncPhoneticsState {
   isSearching: boolean;
   error: string | null;
   analyze: (text: string, mode: RhymeMode, filterStopwords: boolean) => void;
-  searchRhymes: (query: string, settings?: AdvancedRhymeSettings) => void;
+  searchRhymes: (query: string, settings?: AdvancedRhymeSettings, pronunciations?: number[]) => void;
 }
 
 export function useAsyncPhonetics(): AsyncPhoneticsState {
@@ -160,7 +160,7 @@ export function useAsyncPhonetics(): AsyncPhoneticsState {
   const searchDebounceRef = useRef<number | null>(null);
 
   const searchRhymes = useCallback(
-    (query: string, settings?: AdvancedRhymeSettings) => {
+    (query: string, settings?: AdvancedRhymeSettings, pronunciations?: number[]) => {
       const worker = workerRef.current;
       if (!worker) return;
       if (searchDebounceRef.current !== null) {
@@ -183,6 +183,7 @@ export function useAsyncPhonetics(): AsyncPhoneticsState {
           query: trimmed,
           limit: 48,
           settings,
+          pronunciations,
         } satisfies WorkerRequest);
       // Advanced searches scan the whole dictionary, so wait for typing to pause.
       if (settings && settings.preset !== 'classic') {

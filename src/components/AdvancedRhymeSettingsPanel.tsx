@@ -1,21 +1,60 @@
-import { RotateCcw } from 'lucide-react';
+import { useId, useState, type ReactNode } from 'react';
+import { ChevronDown, RotateCcw, Settings2 } from 'lucide-react';
 import {
+  basePhoneme,
+  COMMON_RANK,
   DEFAULT_RHYME_SETTINGS,
-  RHYME_TYPES,
+  extractSounds,
   settingsForPreset,
   type AdvancedRhymeSettings,
+  type GroupBy,
   type RhymePresetId,
   type RhymeType,
 } from '../phonetics/rhymePattern';
+import type { AdvancedRhymeMatch } from '../phonetics/types';
 
-export const PRESET_LABELS: Array<{ id: RhymePresetId; label: string; hint: string }> = [
-  { id: 'classic', label: 'Classic', hint: 'The original perfect + slant lists' },
-  { id: 'perfect', label: 'Perfect', hint: 'Same sounds from the last stressed vowel' },
-  { id: 'slant', label: 'Slant', hint: 'Close vowels and related consonants' },
-  { id: 'assonance', label: 'Assonance', hint: 'Same vowel sounds, any consonants' },
-  { id: 'consonance', label: 'Consonance', hint: 'Same consonants, any vowels' },
-  { id: 'multi', label: 'Multi-syllable', hint: 'Last two syllables line up' },
-  { id: 'custom', label: 'Custom', hint: 'Your own advanced settings' },
+// ---------------------------------------------------------------------------
+// Labels
+// ---------------------------------------------------------------------------
+
+type Options = Array<[string, string]>;
+
+export const PRESET_GROUPS: Array<{ label: string; options: Array<[RhymePresetId, string]> }> = [
+  {
+    label: 'Rhymes',
+    options: [
+      ['best', 'Best rhymes'],
+      ['more', 'More rhymes'],
+      ['loose', 'Loose rhymes'],
+      ['perfect', 'Perfect only'],
+      ['additive', 'Perfect + extra consonants'],
+      ['additivePlus', 'Perfect + extra sounds'],
+      ['family', 'Consonant family swaps'],
+      ['vowelShift', 'Nearby vowels'],
+    ],
+  },
+  {
+    label: 'Sound play',
+    options: [
+      ['soundsLike', 'Contains the word\u2019s sounds'],
+      ['stressedContains', 'Contains the stressed syllable'],
+      ['stressedPlus1', 'Stressed vowel + next sound'],
+      ['chunk4', 'Shares 4 sounds in a row'],
+      ['alliteration', 'Alliteration'],
+      ['consonance', 'Consonance'],
+      ['assonance', 'Assonance'],
+      ['vowelSandwich', 'Same outer sounds'],
+      ['reverse', 'Sounds reversed'],
+      ['homophone', 'Sound-alikes'],
+    ],
+  },
+  {
+    label: 'Other',
+    options: [
+      ['classic', 'Classic lists'],
+      ['custom', 'Custom dials'],
+    ],
+  },
 ];
 
 export const RHYME_TYPE_LABELS: Record<RhymeType, string> = {
@@ -27,291 +66,467 @@ export const RHYME_TYPE_LABELS: Record<RhymeType, string> = {
   other: 'Other',
 };
 
-type SelectField = Exclude<
-  keyof AdvancedRhymeSettings,
-  'preset' | 'checkAllPronunciations' | 'exclude' | 'order'
->;
+const FILTERS: Array<{ field: keyof AdvancedRhymeSettings; label: string; options: Options }> = [
+  {
+    field: 'pos',
+    label: 'Word type',
+    options: [
+      ['any', 'Any word type'],
+      ['n', 'Nouns'],
+      ['v', 'Verbs'],
+      ['a', 'Adjectives'],
+      ['r', 'Adverbs'],
+    ],
+  },
+  {
+    field: 'commonness',
+    label: 'Commonness',
+    options: [
+      ['common', 'Common words'],
+      ['known', 'Everyday + less common'],
+      ['all', 'Include rare words'],
+    ],
+  },
+  {
+    field: 'stressFilter',
+    label: 'Stress',
+    options: [
+      ['any', 'Any stress'],
+      ['samePattern', 'Same stress pattern'],
+      ['sameSyllables', 'Same syllable count'],
+    ],
+  },
+  {
+    field: 'safety',
+    label: 'Safety',
+    options: [
+      ['any', 'Any words'],
+      ['clean', 'Hide explicit'],
+    ],
+  },
+];
 
-const SELECTS: Array<{
-  field: SelectField;
-  label: string;
-  help: string;
-  options: Array<[string, string]>;
-}> = [
+const SOUND_CLASS: Options = [
+  ['none', 'Nothing'],
+  ['consonantsNoNRL', 'Consonants (not N, R, L)'],
+  ['consonants', 'Consonants'],
+  ['vowels', 'Vowels'],
+  ['any', 'Any sound'],
+];
+
+const DIALS: Array<{ field: keyof AdvancedRhymeSettings; label: string; help: string; options: Options }> = [
   {
     field: 'extractor',
-    label: 'Sound extractor',
+    label: 'Piece',
     help: 'Which part of the word to match',
     options: [
-      ['endRhyme', 'End rhyme'],
+      ['endRhyme', 'Rhyme tail (last stressed vowel on)'],
+      ['endRhymePlus', 'Rhyme tail + consonant before'],
+      ['stressedSyllable', 'Stressed syllable'],
+      ['stressedVowel', 'Stressed vowel'],
+      ['stressedPlus1', 'Stressed vowel + 1 sound'],
+      ['stressedPlus2', 'Stressed vowel + 2 sounds'],
+      ['stressedPlus3', 'Stressed vowel + 3 sounds'],
+      ['firstTwo', 'First two sounds'],
+      ['toFirstVowel', 'Start through first vowel'],
+      ['fromFirstVowel', 'First vowel to end'],
+      ['fromSecondVowel', 'Second vowel to end'],
       ['lastSyllable', 'Last syllable'],
       ['lastTwoSyllables', 'Last 2 syllables'],
       ['lastThreeSyllables', 'Last 3 syllables'],
+      ['firstSyllable', 'First syllable'],
       ['vowels', 'Vowels only'],
       ['consonants', 'Consonants only'],
-      ['firstSyllable', 'First syllable'],
+      ['outerSounds', 'First and last sounds'],
       ['wholeWord', 'Whole word'],
+      ['chunk3', 'Any 3 sounds in a row'],
+      ['chunk4', 'Any 4 sounds in a row'],
+      ['chunk5', 'Any 5 sounds in a row'],
+    ],
+  },
+  {
+    field: 'order',
+    label: 'Order',
+    help: 'Match the sounds forwards or backwards',
+    options: [
+      ['normal', 'Forwards'],
+      ['reversed', 'Backwards'],
     ],
   },
   {
     field: 'consonantMatch',
-    label: 'Consonant match',
-    help: 'How strictly each consonant must match',
+    label: 'Consonants',
+    help: 'How close each consonant must be',
     options: [
-      ['exact', 'Exact'],
-      ['voicing', 'Voicing mate'],
+      ['exact', 'Same'],
+      ['voicing', 'Same or voicing mate (T/D)'],
+      ['familyVoicing', 'Same family and voicing'],
       ['family', 'Same family'],
       ['any', 'Any consonant'],
-      ['deleted', 'Deleted'],
+      ['deleted', 'Ignore consonants'],
     ],
   },
   {
     field: 'vowelMatch',
-    label: 'Vowel match',
-    help: 'How strictly each vowel must match',
+    label: 'Vowels',
+    help: 'How close each vowel must be',
     options: [
-      ['exact', 'Exact'],
-      ['shifted', 'Shifted vowels'],
+      ['exact', 'Same'],
+      ['shifted', 'Same or nearby'],
       ['any', 'Any vowel'],
-      ['deleted', 'Deleted'],
+      ['deleted', 'Ignore vowels'],
     ],
   },
   {
     field: 'stress',
-    label: 'Stress',
-    help: "Whether a vowel's stress must match",
+    label: 'Vowel stress',
+    help: 'Whether vowel stress must line up',
     options: [
       ['ignore', 'Ignore'],
-      ['stressedUnstressed', 'Stressed/unstressed'],
-      ['exact', 'Exact stress'],
+      ['stressedUnstressed', 'Stressed vs unstressed'],
+      ['exact', 'Exact level'],
     ],
   },
   {
     field: 'allowBetween',
-    label: 'Allow between',
+    label: 'Between',
     help: 'Extra sounds allowed inside the pattern',
-    options: [
-      ['none', 'Nothing'],
-      ['consonants', 'Consonants'],
-      ['vowels', 'Vowels'],
-      ['any', 'Any sounds'],
-    ],
+    options: SOUND_CLASS,
   },
   {
     field: 'anchor',
-    label: 'Anchor position',
-    help: 'Where the pattern must sit in the word',
+    label: 'Position',
+    help: 'Where the pattern sits in the word',
     options: [
-      ['end', 'End'],
-      ['start', 'Start'],
-      ['inside', 'Inside'],
+      ['start', 'Starts with'],
+      ['inside', 'Contains'],
+      ['end', 'Ends with'],
       ['whole', 'Whole word'],
     ],
   },
   {
     field: 'anchorEdge',
-    label: 'Anchor edge',
-    help: 'Extra sounds allowed at the anchored edge',
+    label: 'Edge',
+    help: 'Extra sounds allowed past the anchored edge',
+    options: SOUND_CLASS,
+  },
+  {
+    field: 'rhymeFilter',
+    label: 'Rhymes',
+    help: 'Hide exact rhymes to find fresher words',
     options: [
-      ['none', 'Nothing'],
-      ['consonants', 'Consonants'],
-      ['vowels', 'Vowels'],
-      ['any', 'Any sounds'],
+      ['all', 'Allow all'],
+      ['noPerfect', 'Hide perfect rhymes'],
+      ['noRhymes', 'Hide perfect and slant'],
     ],
   },
 ];
 
-const selectClass =
-  'w-full px-2 py-1.5 text-xs rounded-md bg-slate-50 dark:bg-[#171C26] border border-slate-200 dark:border-[#262E3D] text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-amber-500/50 cursor-pointer';
+export const GROUP_BY_OPTIONS: Array<[GroupBy, string]> = [
+  ['syllablesStress', 'Syllables + stress'],
+  ['syllables', 'Syllables'],
+  ['rhymeTail', 'Rhyme tail'],
+  ['stressedVowel', 'Stressed vowel'],
+  ['pos', 'Word type'],
+  ['commonness', 'Commonness'],
+  ['firstLetter', 'First letter'],
+  ['letterCount', 'Letter count'],
+  ['none', 'No groups'],
+];
 
-interface PresetChipsProps {
-  settings: AdvancedRhymeSettings;
-  onChange: (next: AdvancedRhymeSettings) => void;
+// ---------------------------------------------------------------------------
+// Small controls
+// ---------------------------------------------------------------------------
+
+interface ChipSelectProps {
+  label: string;
+  value: string;
+  options: Options;
+  onChange: (value: string) => void;
+  title?: string;
+  highlight?: boolean;
+  children?: ReactNode;
 }
 
-export function RhymePresetChips({ settings, onChange }: PresetChipsProps) {
+/** A compact dropdown that shows its label and current value inline. */
+export function ChipSelect({ label, value, options, onChange, title, highlight, children }: ChipSelectProps) {
+  const current = options.find(([v]) => v === value)?.[1] ?? value;
   return (
-    <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="Rhyme presets">
-      {PRESET_LABELS.map(({ id, label, hint }) => {
-        const active = settings.preset === id;
-        return (
-          <button
-            key={id}
-            type="button"
-            role="radio"
-            aria-checked={active}
-            title={hint}
-            onClick={() => onChange(settingsForPreset(id, settings))}
-            className={`px-2.5 py-0.5 text-[11px] font-medium rounded-full border transition-colors cursor-pointer ${
-              active
-                ? 'bg-amber-500 border-amber-500 text-slate-950'
-                : 'border-slate-200 dark:border-[#262E3D] text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
-            }`}
+    <label
+      title={title ? `${label}: ${title}` : label}
+      className={`relative inline-flex items-center gap-1 max-w-full h-7 pl-2 pr-6 rounded-md border text-[11px] cursor-pointer transition-colors ${
+        highlight
+          ? 'border-amber-500/60 bg-amber-500/10 text-amber-800 dark:text-amber-200'
+          : 'border-slate-200 dark:border-[#262E3D] bg-white dark:bg-[#11151D] text-slate-700 dark:text-slate-200 hover:border-slate-300 dark:hover:border-[#333C4E]'
+      }`}
+    >
+      <span className="text-slate-400 dark:text-slate-500 shrink-0">{label}</span>
+      <span className="font-medium truncate">{current}</span>
+      <ChevronDown className="w-3 h-3 absolute right-1.5 text-slate-400 pointer-events-none" aria-hidden="true" />
+      <select
+        aria-label={label}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+      >
+        {children ??
+          options.map(([v, l]) => (
+            <option key={v} value={v}>
+              {l}
+            </option>
+          ))}
+      </select>
+    </label>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Search mode select
+// ---------------------------------------------------------------------------
+
+const ALL_PRESET_OPTIONS: Options = PRESET_GROUPS.flatMap((g) => g.options);
+
+export function SearchModeSelect({
+  settings,
+  onChange,
+}: {
+  settings: AdvancedRhymeSettings;
+  onChange: (next: AdvancedRhymeSettings) => void;
+}) {
+  return (
+    <ChipSelect
+      label="Find"
+      value={settings.preset}
+      options={ALL_PRESET_OPTIONS}
+      onChange={(v) => onChange(settingsForPreset(v as RhymePresetId, settings))}
+      highlight
+    >
+      {PRESET_GROUPS.map((group) => (
+        <optgroup key={group.label} label={group.label}>
+          {group.options.map(([v, l]) => (
+            <option key={v} value={v}>
+              {l}
+            </option>
+          ))}
+        </optgroup>
+      ))}
+    </ChipSelect>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Pronunciations
+// ---------------------------------------------------------------------------
+
+export function PronunciationPicker({
+  pronunciations,
+  used,
+  onChange,
+}: {
+  pronunciations: string[][];
+  used: number[];
+  onChange: (used: number[]) => void;
+}) {
+  if (pronunciations.length === 0) return null;
+  const toggle = (i: number) => {
+    const next = used.includes(i) ? used.filter((u) => u !== i) : [...used, i].sort((a, b) => a - b);
+    // Keep at least one ticked
+    if (next.length > 0) onChange(next);
+  };
+  return (
+    <fieldset className="space-y-1">
+      <legend className="text-[10.5px] text-slate-500 dark:text-slate-400">
+        {pronunciations.length === 1 ? 'Pronunciation' : 'Pronunciations to match'}
+      </legend>
+      <div className="flex flex-wrap gap-x-3 gap-y-1">
+        {pronunciations.map((p, i) => (
+          <label
+            key={i}
+            className="inline-flex items-center gap-1.5 text-[11px] font-mono text-slate-700 dark:text-slate-200 cursor-pointer"
           >
-            {label}
-          </button>
-        );
-      })}
+            <input
+              type="checkbox"
+              checked={used.includes(i)}
+              disabled={pronunciations.length === 1}
+              onChange={() => toggle(i)}
+              className="accent-amber-500 w-3.5 h-3.5 cursor-pointer"
+            />
+            {p.join(' ')}
+          </label>
+        ))}
+      </div>
+    </fieldset>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Filters and dials
+// ---------------------------------------------------------------------------
+
+export function RhymeFilterRow({
+  settings,
+  onChange,
+}: {
+  settings: AdvancedRhymeSettings;
+  onChange: (next: AdvancedRhymeSettings) => void;
+}) {
+  return (
+    <div className="flex flex-wrap gap-1.5" role="group" aria-label="Word filters">
+      {FILTERS.map(({ field, label, options }) => (
+        <ChipSelect
+          key={field}
+          label={label}
+          value={String(settings[field])}
+          options={options}
+          onChange={(v) => onChange({ ...settings, [field]: v })}
+          highlight={settings[field] !== DEFAULT_RHYME_SETTINGS[field]}
+        />
+      ))}
     </div>
   );
 }
 
-interface PanelProps {
+export function RhymeDials({
+  settings,
+  onChange,
+}: {
   settings: AdvancedRhymeSettings;
   onChange: (next: AdvancedRhymeSettings) => void;
-}
-
-export function AdvancedRhymeSettingsPanel({ settings, onChange }: PanelProps) {
-  // Any manual change turns the search into a Custom one
+}) {
+  const [open, setOpen] = useState(settings.preset === 'custom');
+  const id = useId();
+  // Any manual dial change turns the search into a custom one
   const update = (patch: Partial<AdvancedRhymeSettings>) =>
     onChange({ ...settings, ...patch, preset: 'custom' });
 
-  const toggleExclude = (type: RhymeType) => {
-    const exclude = settings.exclude.includes(type)
-      ? settings.exclude.filter((t) => t !== type)
-      : [...settings.exclude, type];
-    update({ exclude });
-  };
-
   return (
-    <section
-      id="advanced-rhyme-settings"
-      aria-label="Advanced rhyme settings"
-      className="rounded-lg border border-slate-200 dark:border-[#262E3D] bg-slate-50/60 dark:bg-[#0F131C] p-3 space-y-3"
-    >
-      <div className="flex items-center justify-between">
-        <h3 className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-          Advanced settings
-        </h3>
+    <div className="space-y-2">
+      <div className="flex items-center justify-between gap-2">
         <button
           type="button"
-          onClick={() => onChange({ ...DEFAULT_RHYME_SETTINGS, exclude: [...DEFAULT_RHYME_SETTINGS.exclude] })}
-          className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-600 dark:text-amber-400 hover:underline cursor-pointer"
+          onClick={() => setOpen((v) => !v)}
+          aria-expanded={open}
+          aria-controls={id}
+          className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer"
         >
-          <RotateCcw className="w-3 h-3" aria-hidden="true" />
-          Reset to default
+          <Settings2 className="w-3.5 h-3.5" aria-hidden="true" />
+          Sound dials
+          <ChevronDown className={`w-3 h-3 transition-transform ${open ? 'rotate-180' : ''}`} aria-hidden="true" />
         </button>
-      </div>
-
-      {settings.preset === 'classic' && (
-        <p className="text-[11px] text-slate-500 dark:text-slate-400">
-          Classic shows the original perfect and slant lists. Change any setting
-          below to switch to a Custom search.
-        </p>
-      )}
-
-      <div className="grid grid-cols-2 gap-x-2.5 gap-y-2">
-        <label className="flex flex-col gap-1 col-span-2 sm:col-span-1">
-          <span className="text-[10.5px] text-slate-500 dark:text-slate-400">Sound extractor</span>
-          <SettingSelect field="extractor" settings={settings} update={update} />
-        </label>
-
-        <div className="flex flex-col gap-1 col-span-2 sm:col-span-1">
-          <span className="text-[10.5px] text-slate-500 dark:text-slate-400" id="order-label">
-            Order
-          </span>
-          <div
-            className="flex rounded-md border border-slate-200 dark:border-[#262E3D] overflow-hidden text-xs"
-            role="radiogroup"
-            aria-labelledby="order-label"
+        {open && (
+          <button
+            type="button"
+            onClick={() => onChange({ ...DEFAULT_RHYME_SETTINGS })}
+            className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-600 dark:text-amber-400 hover:underline cursor-pointer"
           >
-            {(['normal', 'reversed'] as const).map((order) => (
-              <button
-                key={order}
-                type="button"
-                role="radio"
-                aria-checked={settings.order === order}
-                onClick={() => update({ order })}
-                className={`flex-1 py-1.5 capitalize cursor-pointer ${
-                  settings.order === order
-                    ? 'bg-slate-900 text-white dark:bg-[#262E3D] dark:text-slate-50'
-                    : 'text-slate-500 dark:text-slate-400'
-                }`}
-              >
-                {order}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {SELECTS.slice(1).map(({ field, label, help }) => (
-          <label key={field} className="flex flex-col gap-1" title={help}>
-            <span className="text-[10.5px] text-slate-500 dark:text-slate-400">{label}</span>
-            <SettingSelect field={field} settings={settings} update={update} />
-          </label>
-        ))}
+            <RotateCcw className="w-3 h-3" aria-hidden="true" />
+            Reset all
+          </button>
+        )}
       </div>
-
-      <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-200 cursor-pointer">
-        <button
-          type="button"
-          role="switch"
-          aria-checked={settings.checkAllPronunciations}
-          onClick={() => update({ checkAllPronunciations: !settings.checkAllPronunciations })}
-          className={`relative w-8 h-[18px] rounded-full transition-colors shrink-0 cursor-pointer ${
-            settings.checkAllPronunciations ? 'bg-amber-500' : 'bg-slate-300 dark:bg-[#262E3D]'
-          }`}
+      {open && (
+        <div
+          id={id}
+          role="group"
+          aria-label="Sound dials"
+          className="flex flex-wrap gap-1.5 p-2 rounded-lg bg-slate-50 dark:bg-[#0F131C] border border-slate-200 dark:border-[#1E2430]"
         >
-          <span
-            className={`absolute top-[2px] w-[14px] h-[14px] rounded-full bg-white transition-all ${
-              settings.checkAllPronunciations ? 'left-[16px]' : 'left-[2px]'
-            }`}
-          />
-        </button>
-        Check all dictionary pronunciations
-      </label>
-
-      <div className="space-y-1">
-        <span className="text-[10.5px] text-slate-500 dark:text-slate-400">
-          Exclude rhyme types
-        </span>
-        <div className="flex flex-wrap gap-1.5">
-          {RHYME_TYPES.map((type) => {
-            const excluded = settings.exclude.includes(type);
-            return (
-              <button
-                key={type}
-                type="button"
-                aria-pressed={excluded}
-                onClick={() => toggleExclude(type)}
-                title={excluded ? `Show ${RHYME_TYPE_LABELS[type]} matches` : `Hide ${RHYME_TYPE_LABELS[type]} matches`}
-                className={`px-2 py-0.5 text-[11px] rounded-md border cursor-pointer ${
-                  excluded
-                    ? 'border-rose-400/60 text-rose-500 dark:text-rose-300 line-through'
-                    : 'border-slate-200 dark:border-[#262E3D] text-slate-600 dark:text-slate-400'
-                }`}
-              >
-                {RHYME_TYPE_LABELS[type]}
-              </button>
-            );
-          })}
+          {DIALS.map(({ field, label, help, options }) => (
+            <ChipSelect
+              key={field}
+              label={label}
+              title={help}
+              value={String(settings[field])}
+              options={options}
+              onChange={(v) => update({ [field]: v } as Partial<AdvancedRhymeSettings>)}
+            />
+          ))}
         </div>
-      </div>
-    </section>
+      )}
+    </div>
   );
 }
 
-function SettingSelect({
-  field,
-  settings,
-  update,
-}: {
-  field: SelectField;
-  settings: AdvancedRhymeSettings;
-  update: (patch: Partial<AdvancedRhymeSettings>) => void;
-}) {
-  const def = SELECTS.find((s) => s.field === field)!;
-  return (
-    <select
-      value={settings[field]}
-      onChange={(e) => update({ [field]: e.target.value } as Partial<AdvancedRhymeSettings>)}
-      className={selectClass}
-    >
-      {def.options.map(([value, label]) => (
-        <option key={value} value={value}>
-          {label}
-        </option>
-      ))}
-    </select>
-  );
+// ---------------------------------------------------------------------------
+// Grouping
+// ---------------------------------------------------------------------------
+
+const POS_NAMES: Record<string, string> = {
+  n: 'Nouns',
+  v: 'Verbs',
+  a: 'Adjectives',
+  r: 'Adverbs',
+  o: 'Other words',
+};
+
+/** "SU" → "DUM-da" */
+export function stressBeats(stress: string): string {
+  return stress
+    .split('')
+    .map((c) => (c === 'S' ? 'DUM' : 'da'))
+    .join('-');
+}
+
+function primaryVowel(phonemes: string[]): string {
+  const p = phonemes.find((x) => x.endsWith('1')) ?? phonemes.find((x) => /[012]$/.test(x));
+  return p ? basePhoneme(p) : '?';
+}
+
+function groupKey(m: AdvancedRhymeMatch, by: GroupBy): [string | number, string] {
+  switch (by) {
+    case 'syllables':
+      return [m.syllables, `${m.syllables} ${m.syllables === 1 ? 'syllable' : 'syllables'}`];
+    case 'syllablesStress':
+      return [
+        `${String(m.syllables).padStart(2, '0')}${m.stress.replace(/S/g, 'A').replace(/U/g, 'B')}`,
+        `${m.syllables} syl · ${stressBeats(m.stress)}`,
+      ];
+    case 'firstLetter':
+      return [m.word[0], m.word[0].toUpperCase()];
+    case 'stressedVowel': {
+      const v = primaryVowel(m.phonemes);
+      return [v, `Stressed ${v}`];
+    }
+    case 'rhymeTail': {
+      const t = extractSounds(m.phonemes, 'endRhyme').map(basePhoneme).join(' ');
+      return [t, `-${t}`];
+    }
+    case 'pos': {
+      const p = m.pos[0] ?? '';
+      return [p ? 'nvaro'.indexOf(p) : 9, POS_NAMES[p] ?? 'Unknown word type'];
+    }
+    case 'commonness':
+      if (m.rank !== undefined && m.rank <= 3000) return [0, 'Very common'];
+      if (m.rank !== undefined && m.rank <= COMMON_RANK) return [1, 'Common'];
+      if (m.rank !== undefined) return [2, 'Less common'];
+      return [3, 'Rare'];
+    case 'letterCount':
+      return [m.word.length, `${m.word.length} letters`];
+    default:
+      return [0, 'All matches'];
+  }
+}
+
+export interface MatchGroup {
+  key: string;
+  label: string;
+  items: AdvancedRhymeMatch[];
+}
+
+export function groupMatches(matches: AdvancedRhymeMatch[], by: GroupBy): MatchGroup[] {
+  const groups = new Map<string, { sort: string | number; label: string; items: AdvancedRhymeMatch[] }>();
+  for (const m of matches) {
+    const [sort, label] = groupKey(m, by);
+    const k = String(sort);
+    const g = groups.get(k);
+    if (g) g.items.push(m);
+    else groups.set(k, { sort, label, items: [m] });
+  }
+  return [...groups.entries()]
+    .sort(([, a], [, b]) =>
+      typeof a.sort === 'number' && typeof b.sort === 'number'
+        ? a.sort - b.sort
+        : String(a.sort).localeCompare(String(b.sort))
+    )
+    .map(([key, g]) => ({ key, label: g.label, items: g.items }));
 }

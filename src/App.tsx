@@ -86,7 +86,7 @@ const HIGHLIGHT_SCOPES: Array<{ id: HighlightScope; label: string }> = [
 
 const STORAGE_KEY_LYRICS = 'cadence.lyrics.v1';
 const STORAGE_KEY_THEME = 'cadence.theme.v1';
-const STORAGE_KEY_RHYME_SETTINGS = 'cadence.rhymeSettings.v1';
+const STORAGE_KEY_RHYME_SETTINGS = 'cadence.rhymeSettings.v2';
 const STORAGE_KEY_MANUAL = 'cadence.manualHighlights.v1';
 const STORAGE_KEY_SUPPRESSED = 'cadence.suppressedHighlights.v1';
 const STORAGE_KEY_AUTO = 'cadence.autoHighlights.v1';
@@ -296,19 +296,34 @@ export default function App() {
     }
   }, [rhymeSettings]);
 
-  const submitRhymeSearch = useCallback(
-    (query: string) => searchRhymes(query, rhymeSettings),
-    [searchRhymes, rhymeSettings]
+  // Which pronunciations of the searched word the finder matches; only kept
+  // while the same word stays in the search box.
+  const [pronunciationPick, setPronunciationPick] = useState<{ query: string; used: number[] } | null>(null);
+  const pickFor = useCallback(
+    (query: string) =>
+      pronunciationPick && pronunciationPick.query === query.trim().toLowerCase()
+        ? pronunciationPick.used
+        : undefined,
+    [pronunciationPick]
   );
 
-  // Re-run the current search whenever the rhyme settings change
+  const submitRhymeSearch = useCallback(
+    (query: string) => searchRhymes(query, rhymeSettings, pickFor(query)),
+    [searchRhymes, rhymeSettings, pickFor]
+  );
+
   const searchQueryRef = useRef(searchQuery);
   searchQueryRef.current = searchQuery;
+  const handlePronunciationsChange = useCallback((used: number[]) => {
+    setPronunciationPick({ query: searchQueryRef.current.trim().toLowerCase(), used });
+  }, []);
+
+  // Re-run the current search whenever the rhyme settings change
   useEffect(() => {
     if (isReady && searchQueryRef.current.trim()) {
-      searchRhymes(searchQueryRef.current, rhymeSettings);
+      searchRhymes(searchQueryRef.current, rhymeSettings, pickFor(searchQueryRef.current));
     }
-  }, [rhymeSettings, isReady, searchRhymes]);
+  }, [rhymeSettings, isReady, searchRhymes, pickFor]);
 
   const sections = useMemo(() => parseLyricSections(lyrics), [lyrics]);
   const currentSection = useMemo(
@@ -1231,6 +1246,7 @@ export default function App() {
             onClosePanel={() => setIsPanelOpen(false)}
             rhymeSettings={rhymeSettings}
             onRhymeSettingsChange={setRhymeSettings}
+            onPronunciationsChange={handlePronunciationsChange}
             activeTab={inspectorTab}
             onTabChange={setInspectorTab}
             analysis={mergedAnalysis}

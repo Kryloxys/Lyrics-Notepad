@@ -89,7 +89,7 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
     if (msg.type === 'FIND_RHYMES') {
       const result =
         msg.settings && msg.settings.preset !== 'classic'
-          ? findAdvancedRhymes(dict, msg.query, msg.settings, msg.requestId)
+          ? findAdvancedRhymes(dict, msg.query, msg.settings, msg.requestId, undefined, msg.pronunciations)
           : findRhymesForWord(dict, msg.query, msg.requestId, msg.limit ?? 48);
       const response: WorkerResponse = {
         type: 'RHYME_SEARCH_RESULT',

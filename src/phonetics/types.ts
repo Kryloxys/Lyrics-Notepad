@@ -113,6 +113,12 @@ export interface AdvancedRhymeMatch {
   syllables: number;
   phonemes: string[];
   type: RhymeType;
+  /** Stress map of the matched pronunciation, e.g. "SU". */
+  stress: string;
+  /** Spoken-frequency rank (1 = most common), when known. */
+  rank?: number;
+  /** Part-of-speech letters (n, v, a, r, o). */
+  pos: string;
 }
 
 export interface AdvancedRhymeResult {
@@ -121,6 +127,10 @@ export interface AdvancedRhymeResult {
   /** Number of matches after exclusions, before truncation. */
   total: number;
   matches: AdvancedRhymeMatch[];
+  /** Every dictionary pronunciation of the query word. */
+  pronunciations: string[][];
+  /** Indexes of the pronunciations the search used. */
+  used: number[];
 }
 
 export type WorkerRequest =
@@ -140,6 +150,8 @@ export type WorkerRequest =
       query: string;
       limit?: number;
       settings?: AdvancedRhymeSettings;
+      /** Which query pronunciations to use (advanced search only). */
+      pronunciations?: number[];
     };
 
 export type WorkerResponse =
