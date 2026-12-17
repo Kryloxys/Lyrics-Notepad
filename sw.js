@@ -47,7 +47,9 @@ self.addEventListener('activate', (event) => {
 
 async function networkFirstNavigation(request) {
   try {
-    const response = await fetch(request);
+    // Revalidate with the server: GitHub Pages lets browsers cache HTML for
+    // 10 minutes, which kept showing the previous release after a deploy.
+    const response = await fetch(request, { cache: 'no-cache' });
     return response;
   } catch {
     const cache = await caches.open(APP_CACHE);
