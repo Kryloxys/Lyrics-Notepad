@@ -1,6 +1,7 @@
 import {
   analyzeLyrics,
   buildParsedDictionary,
+  findAdvancedRhymes,
   findRhymesForWord,
   type ParsedDictionary,
 } from './engine';
@@ -86,12 +87,10 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
     }
 
     if (msg.type === 'FIND_RHYMES') {
-      const result = findRhymesForWord(
-        dict,
-        msg.query,
-        msg.requestId,
-        msg.limit ?? 48
-      );
+      const result =
+        msg.settings && msg.settings.preset !== 'classic'
+          ? findAdvancedRhymes(dict, msg.query, msg.settings, msg.requestId)
+          : findRhymesForWord(dict, msg.query, msg.requestId, msg.limit ?? 48);
       const response: WorkerResponse = {
         type: 'RHYME_SEARCH_RESULT',
         result,

@@ -7,6 +7,7 @@ import {
   FolderHeart,
   Highlighter,
   Moon,
+  PanelRightOpen,
   RotateCcw,
   Sun,
   Trash2,
@@ -51,6 +52,10 @@ import {
 } from './phonetics/storage';
 import { useAsyncPhonetics } from './phonetics/useAsyncPhonetics';
 import {
+  sanitizeRhymeSettings,
+  type AdvancedRhymeSettings,
+} from './phonetics/rhymePattern';
+import {
   mergeLibraries,
   type DeletedWritings,
   type MergeResult,
@@ -81,6 +86,7 @@ const HIGHLIGHT_SCOPES: Array<{ id: HighlightScope; label: string }> = [
 
 const STORAGE_KEY_LYRICS = 'cadence.lyrics.v1';
 const STORAGE_KEY_THEME = 'cadence.theme.v1';
+const STORAGE_KEY_RHYME_SETTINGS = 'cadence.rhymeSettings.v1';
 const STORAGE_KEY_MANUAL = 'cadence.manualHighlights.v1';
 const STORAGE_KEY_SUPPRESSED = 'cadence.suppressedHighlights.v1';
 const STORAGE_KEY_AUTO = 'cadence.autoHighlights.v1';
@@ -226,6 +232,15 @@ export default function App() {
   const [cursorLineNumber, setCursorLineNumber] = useState(1);
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>('families');
   const [searchQuery, setSearchQuery] = useState('');
+  const [rhymeSettings, setRhymeSettings] = useState<AdvancedRhymeSettings>(() => {
+    try {
+      const raw = window.localStorage.getItem(STORAGE_KEY_RHYME_SETTINGS);
+      return sanitizeRhymeSettings(raw ? JSON.parse(raw) : null);
+    } catch {
+      return sanitizeRhymeSettings(null);
+    }
+  });
+  const [isPanelOpen, setIsPanelOpen] = useState(false);
   const [copiedLyrics, setCopiedLyrics] = useState(false);
   const [isSavedModalOpen, setIsSavedModalOpen] = useState(false);
   const [justSavedBanner, setJustSavedBanner] = useState(false);
@@ -272,6 +287,28 @@ export default function App() {
     analyze,
     searchRhymes,
   } = useAsyncPhonetics();
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEY_RHYME_SETTINGS, JSON.stringify(rhymeSettings));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [rhymeSettings]);
+
+  const submitRhymeSearch = useCallback(
+    (query: string) => searchRhymes(query, rhymeSettings),
+    [searchRhymes, rhymeSettings]
+  );
+
+  // Re-run the current search whenever the rhyme settings change
+  const searchQueryRef = useRef(searchQuery);
+  searchQueryRef.current = searchQuery;
+  useEffect(() => {
+    if (isReady && searchQueryRef.current.trim()) {
+      searchRhymes(searchQueryRef.current, rhymeSettings);
+    }
+  }, [rhymeSettings, isReady, searchRhymes]);
 
   const sections = useMemo(() => parseLyricSections(lyrics), [lyrics]);
   const currentSection = useMemo(
@@ -1021,10 +1058,10 @@ export default function App() {
       </div>
 
       {/* Main Studio Split: Monaco Lyric Editor + Phonetic Inspector */}
-      <main className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
+      <main className="relative flex-1 min-h-0 flex flex-row overflow-hidden">
         <section
           aria-label="Lyric Editor"
-          className="h-[52%] lg:h-full lg:flex-1 min-w-0 min-h-0 overflow-hidden flex flex-col bg-white dark:bg-[#0F1218]"
+          className="h-full flex-1 min-w-0 min-h-0 overflow-hidden flex flex-col bg-white dark:bg-[#0F1218]"
         >
           <BeatPlayerBar />
 
@@ -1165,8 +1202,35 @@ export default function App() {
           </div>
         </section>
 
-        <div className="h-[48%] lg:h-full w-full lg:w-[420px] xl:w-[460px] shrink-0 min-h-0 overflow-hidden">
+        {/* Phones: the right panel slides in over the editor */}
+        {!isPanelOpen && (
+          <button
+            type="button"
+            onClick={() => setIsPanelOpen(true)}
+            aria-label="Open rhyme panel"
+            className="md:hidden absolute right-0 top-1/3 z-30 inline-flex items-center gap-1 pl-2 pr-1.5 py-2 rounded-l-lg bg-amber-500 text-slate-950 text-xs font-semibold shadow-lg cursor-pointer"
+          >
+            <PanelRightOpen className="w-4 h-4" aria-hidden="true" />
+            Rhymes
+          </button>
+        )}
+        {isPanelOpen && (
+          <div
+            className="md:hidden absolute inset-0 z-30 bg-black/40"
+            onClick={() => setIsPanelOpen(false)}
+            aria-hidden="true"
+          />
+        )}
+
+        <div
+          className={`absolute md:static inset-y-0 right-0 z-40 w-[88%] max-w-[400px] md:max-w-none md:w-[340px] lg:w-[420px] xl:w-[460px] h-full shrink-0 min-h-0 overflow-hidden shadow-2xl md:shadow-none transition-transform duration-200 md:translate-x-0 ${
+            isPanelOpen ? 'translate-x-0' : 'translate-x-full'
+          }`}
+        >
           <RhymeInspector
+            onClosePanel={() => setIsPanelOpen(false)}
+            rhymeSettings={rhymeSettings}
+            onRhymeSettingsChange={setRhymeSettings}
             activeTab={inspectorTab}
             onTabChange={setInspectorTab}
             analysis={mergedAnalysis}
@@ -1184,7 +1248,7 @@ export default function App() {
             onRestoreAutoHighlights={handleRestoreAutoHighlights}
             searchQuery={searchQuery}
             onSearchQueryChange={setSearchQuery}
-            onSubmitSearch={searchRhymes}
+            onSubmitSearch={submitRhymeSearch}
             searchResult={searchResult}
             isSearching={isSearching}
             isDictionaryReady={isReady}

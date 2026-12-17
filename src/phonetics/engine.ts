@@ -9,6 +9,14 @@ import type {
   RhymeSuggestion,
   WordToken,
 } from './types';
+import type { AdvancedRhymeMatch } from './types';
+import {
+  buildPattern,
+  classifyRhyme,
+  matchesPattern,
+  RHYME_TYPES,
+  type AdvancedRhymeSettings,
+} from './rhymePattern';
 
 export type RawDictionary = Record<string, string>;
 
@@ -1348,5 +1356,76 @@ export function findRhymesForWord(
     entry: primary,
     perfectRhymes: limitedPerfectRhymes,
     slantRhymes,
+  };
+}
+
+const ADVANCED_CANDIDATE_RE = /^[a-z]+$/;
+
+/**
+ * Rhyme search driven by the user's advanced settings: scans every dictionary
+ * word and keeps those with a pronunciation that fits the query's sound pattern.
+ */
+export function findAdvancedRhymes(
+  dict: ParsedDictionary,
+  query: string,
+  settings: AdvancedRhymeSettings,
+  requestId = 1,
+  limit = 600
+): RhymeSearchResult {
+  const norm = normalizeToken(query);
+  const entries = norm ? lookupWordEntries(dict, norm) : [];
+  const primary = entries[0] ?? null;
+  const empty: RhymeSearchResult = {
+    requestId,
+    query: norm || query,
+    entry: primary,
+    perfectRhymes: [],
+    slantRhymes: [],
+    advanced: { pattern: [], total: 0, matches: [] },
+  };
+  if (!primary) return { ...empty, advanced: null };
+
+  const queryVariants = settings.checkAllPronunciations ? entries : [primary];
+  const patterns = queryVariants
+    .map((entry) => ({ entry, pattern: buildPattern(entry.phonemes, settings) }))
+    .filter((p) => p.pattern.length > 0);
+  if (patterns.length === 0) return empty;
+
+  const excluded = new Set(settings.exclude);
+  const typeRank = new Map(RHYME_TYPES.map((t, i) => [t, i]));
+  const matches: AdvancedRhymeMatch[] = [];
+
+  for (const [word, wordEntries] of dict.byWord) {
+    if (!ADVANCED_CANDIDATE_RE.test(word)) continue;
+    const candidates = settings.checkAllPronunciations ? wordEntries : wordEntries.slice(0, 1);
+    let best: AdvancedRhymeMatch | null = null;
+    for (const cand of candidates) {
+      for (const { entry, pattern } of patterns) {
+        if (!matchesPattern(pattern, cand.phonemes, settings)) continue;
+        const type = classifyRhyme(norm, entry.phonemes, word, cand.phonemes);
+        if (excluded.has(type)) continue;
+        if (!best || typeRank.get(type)! < typeRank.get(best.type)!) {
+          best = { word, syllables: cand.syllables, phonemes: cand.phonemes, type };
+        }
+      }
+    }
+    if (best) matches.push(best);
+  }
+
+  matches.sort(
+    (a, b) =>
+      typeRank.get(a.type)! - typeRank.get(b.type)! ||
+      Math.abs(a.syllables - primary.syllables) - Math.abs(b.syllables - primary.syllables) ||
+      a.word.length - b.word.length ||
+      a.word.localeCompare(b.word)
+  );
+
+  return {
+    ...empty,
+    advanced: {
+      pattern: patterns[0].pattern,
+      total: matches.length,
+      matches: matches.slice(0, limit),
+    },
   };
 }
