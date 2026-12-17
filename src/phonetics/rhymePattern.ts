@@ -1,38 +1,73 @@
 /**
  * Advanced rhyme matcher.
  *
- * Turns a word's CMU pronunciation into a sound pattern (according to the
- * user's advanced settings) and tests dictionary pronunciations against it.
+ * Turns a word's CMU pronunciation into one or more sound patterns (according
+ * to the user's settings) and tests dictionary pronunciations against them.
  *
  * Pipeline:
- *   1. read the query pronunciation(s)
- *   2. extract the part of it to match (end rhyme, last syllable, vowels, ...)
+ *   1. read the query pronunciation(s) the user ticked
+ *   2. extract the piece to match (rhyme tail, stressed syllable, vowels, ...)
  *   3. optionally reverse that piece
  *   4. turn each phoneme into a matcher (exact / voicing mate / family / any),
  *      dropping phonemes whose class is set to "deleted"
  *   5. compare vowels with the chosen stress sensitivity
  *   6. allow extra sounds between pattern elements
- *   7. anchor the pattern (start / inside / end / whole) and choose which
- *      extra sounds may sit at an anchored edge
- *   8. keep a word if any (or only its first) pronunciation matches
- *   9. classify every match and drop excluded rhyme types
+ *   7. anchor the pattern (starts with / contains / ends with / equals) and
+ *      choose which extra sounds may sit at the anchored edge
+ *   8. keep a word if any of its pronunciations matches
+ *   9. classify every match, then apply the rhyme filter and word filters
  */
 
 export type SoundExtractor =
   | 'endRhyme'
+  | 'endRhymePlus'
+  | 'stressedSyllable'
+  | 'stressedVowel'
+  | 'stressedPlus1'
+  | 'stressedPlus2'
+  | 'stressedPlus3'
+  | 'firstTwo'
+  | 'toFirstVowel'
+  | 'fromFirstVowel'
+  | 'fromSecondVowel'
   | 'lastSyllable'
   | 'lastTwoSyllables'
   | 'lastThreeSyllables'
+  | 'firstSyllable'
   | 'vowels'
   | 'consonants'
-  | 'firstSyllable'
-  | 'wholeWord';
+  | 'outerSounds'
+  | 'wholeWord'
+  | 'chunk3'
+  | 'chunk4'
+  | 'chunk5';
 export type PhonemeOrder = 'normal' | 'reversed';
-export type ConsonantMatch = 'exact' | 'voicing' | 'family' | 'any' | 'deleted';
+export type ConsonantMatch =
+  | 'exact'
+  | 'voicing'
+  | 'familyVoicing'
+  | 'family'
+  | 'any'
+  | 'deleted';
 export type VowelMatch = 'exact' | 'shifted' | 'any' | 'deleted';
 export type StressSensitivity = 'ignore' | 'stressedUnstressed' | 'exact';
-export type SoundClass = 'none' | 'consonants' | 'vowels' | 'any';
+export type SoundClass = 'none' | 'consonantsNoNRL' | 'consonants' | 'vowels' | 'any';
 export type AnchorPosition = 'start' | 'inside' | 'end' | 'whole';
+export type RhymeFilter = 'all' | 'noPerfect' | 'noRhymes';
+export type PosFilter = 'any' | 'n' | 'v' | 'a' | 'r';
+export type Commonness = 'common' | 'known' | 'all';
+export type StressFilter = 'any' | 'samePattern' | 'sameSyllables';
+export type SafetyFilter = 'any' | 'clean';
+export type GroupBy =
+  | 'syllables'
+  | 'syllablesStress'
+  | 'firstLetter'
+  | 'stressedVowel'
+  | 'rhymeTail'
+  | 'pos'
+  | 'commonness'
+  | 'letterCount'
+  | 'none';
 export type RhymeType =
   | 'identical'
   | 'perfect'
@@ -42,15 +77,29 @@ export type RhymeType =
   | 'other';
 export type RhymePresetId =
   | 'classic'
+  | 'best'
+  | 'more'
+  | 'loose'
   | 'perfect'
-  | 'slant'
-  | 'assonance'
+  | 'additive'
+  | 'additivePlus'
+  | 'family'
+  | 'vowelShift'
+  | 'soundsLike'
+  | 'stressedContains'
+  | 'stressedPlus1'
+  | 'alliteration'
   | 'consonance'
-  | 'multi'
+  | 'assonance'
+  | 'reverse'
+  | 'vowelSandwich'
+  | 'homophone'
+  | 'chunk4'
   | 'custom';
 
 export interface AdvancedRhymeSettings {
   preset: RhymePresetId;
+  // Matching
   extractor: SoundExtractor;
   order: PhonemeOrder;
   consonantMatch: ConsonantMatch;
@@ -59,8 +108,14 @@ export interface AdvancedRhymeSettings {
   allowBetween: SoundClass;
   anchor: AnchorPosition;
   anchorEdge: SoundClass;
-  checkAllPronunciations: boolean;
-  exclude: RhymeType[];
+  rhymeFilter: RhymeFilter;
+  // Word filters
+  pos: PosFilter;
+  commonness: Commonness;
+  stressFilter: StressFilter;
+  safety: SafetyFilter;
+  // Display
+  groupBy: GroupBy;
 }
 
 export const RHYME_TYPES: RhymeType[] = [
@@ -72,9 +127,21 @@ export const RHYME_TYPES: RhymeType[] = [
   'other',
 ];
 
-type PresetValues = Omit<AdvancedRhymeSettings, 'preset'>;
+/** The matching part of the settings; presets only set these. */
+type MatchValues = Pick<
+  AdvancedRhymeSettings,
+  | 'extractor'
+  | 'order'
+  | 'consonantMatch'
+  | 'vowelMatch'
+  | 'stress'
+  | 'allowBetween'
+  | 'anchor'
+  | 'anchorEdge'
+  | 'rhymeFilter'
+>;
 
-const PERFECT_VALUES: PresetValues = {
+const PERFECT: MatchValues = {
   extractor: 'endRhyme',
   order: 'normal',
   consonantMatch: 'exact',
@@ -83,67 +150,103 @@ const PERFECT_VALUES: PresetValues = {
   allowBetween: 'none',
   anchor: 'end',
   anchorEdge: 'none',
-  checkAllPronunciations: true,
-  exclude: ['identical'],
+  rhymeFilter: 'all',
 };
 
-export const RHYME_PRESETS: Record<Exclude<RhymePresetId, 'custom'>, PresetValues> = {
-  // "Classic" is the original perfect + slant finder. Its control values
-  // mirror the Perfect preset so the panel shows something sensible.
-  classic: PERFECT_VALUES,
-  perfect: PERFECT_VALUES,
-  slant: {
-    ...PERFECT_VALUES,
+export const RHYME_PRESETS: Record<Exclude<RhymePresetId, 'custom'>, MatchValues> = {
+  // "classic" runs the original perfect + slant finder; its values only
+  // decide what the dials show.
+  classic: PERFECT,
+  best: {
+    ...PERFECT,
+    consonantMatch: 'family',
+    allowBetween: 'consonantsNoNRL',
+    anchorEdge: 'consonantsNoNRL',
+  },
+  more: {
+    ...PERFECT,
     consonantMatch: 'family',
     vowelMatch: 'shifted',
     allowBetween: 'consonants',
     anchorEdge: 'consonants',
-    exclude: ['identical', 'perfect'],
   },
-  assonance: {
-    ...PERFECT_VALUES,
-    consonantMatch: 'deleted',
-    allowBetween: 'consonants',
+  loose: {
+    ...PERFECT,
+    consonantMatch: 'any',
+    vowelMatch: 'shifted',
+    allowBetween: 'any',
     anchorEdge: 'consonants',
-    exclude: ['identical', 'perfect'],
   },
-  consonance: {
-    ...PERFECT_VALUES,
-    vowelMatch: 'any',
-    exclude: ['identical', 'perfect'],
-  },
-  multi: {
-    ...PERFECT_VALUES,
-    extractor: 'lastTwoSyllables',
-    consonantMatch: 'voicing',
-  },
+  perfect: PERFECT,
+  additive: { ...PERFECT, anchorEdge: 'consonants' },
+  additivePlus: { ...PERFECT, anchorEdge: 'any' },
+  family: { ...PERFECT, consonantMatch: 'family' },
+  vowelShift: { ...PERFECT, vowelMatch: 'shifted' },
+  soundsLike: { ...PERFECT, extractor: 'wholeWord', anchor: 'inside' },
+  stressedContains: { ...PERFECT, extractor: 'stressedSyllable', anchor: 'inside' },
+  stressedPlus1: { ...PERFECT, extractor: 'stressedPlus1', anchor: 'inside' },
+  alliteration: { ...PERFECT, extractor: 'firstSyllable', vowelMatch: 'deleted', anchor: 'start' },
+  consonance: { ...PERFECT, extractor: 'consonants', anchor: 'whole' },
+  assonance: { ...PERFECT, extractor: 'vowels', anchor: 'whole' },
+  reverse: { ...PERFECT, order: 'reversed', anchor: 'inside' },
+  vowelSandwich: { ...PERFECT, extractor: 'outerSounds', allowBetween: 'consonants', anchor: 'whole' },
+  homophone: { ...PERFECT, extractor: 'wholeWord', anchor: 'whole' },
+  chunk4: { ...PERFECT, extractor: 'chunk4', anchor: 'inside' },
 };
 
 export const DEFAULT_RHYME_SETTINGS: AdvancedRhymeSettings = {
-  preset: 'classic',
-  ...RHYME_PRESETS.classic,
+  preset: 'best',
+  ...RHYME_PRESETS.best,
+  pos: 'any',
+  commonness: 'known',
+  stressFilter: 'any',
+  safety: 'any',
+  groupBy: 'syllablesStress',
 };
 
-export function settingsForPreset(preset: RhymePresetId, current: AdvancedRhymeSettings): AdvancedRhymeSettings {
+/** Applies a preset's matching values, keeping the user's filters and grouping. */
+export function settingsForPreset(
+  preset: RhymePresetId,
+  current: AdvancedRhymeSettings
+): AdvancedRhymeSettings {
   if (preset === 'custom') return { ...current, preset: 'custom' };
-  return { preset, ...RHYME_PRESETS[preset], exclude: [...RHYME_PRESETS[preset].exclude] };
+  return { ...current, ...RHYME_PRESETS[preset], preset };
 }
 
 const ENUMS = {
-  extractor: ['endRhyme', 'lastSyllable', 'lastTwoSyllables', 'lastThreeSyllables', 'vowels', 'consonants', 'firstSyllable', 'wholeWord'],
+  preset: [
+    'classic', 'best', 'more', 'loose', 'perfect', 'additive', 'additivePlus', 'family',
+    'vowelShift', 'soundsLike', 'stressedContains', 'stressedPlus1', 'alliteration',
+    'consonance', 'assonance', 'reverse', 'vowelSandwich', 'homophone', 'chunk4', 'custom',
+  ],
+  extractor: [
+    'endRhyme', 'endRhymePlus', 'stressedSyllable', 'stressedVowel', 'stressedPlus1',
+    'stressedPlus2', 'stressedPlus3', 'firstTwo', 'toFirstVowel', 'fromFirstVowel',
+    'fromSecondVowel', 'lastSyllable', 'lastTwoSyllables', 'lastThreeSyllables',
+    'firstSyllable', 'vowels', 'consonants', 'outerSounds', 'wholeWord', 'chunk3',
+    'chunk4', 'chunk5',
+  ],
   order: ['normal', 'reversed'],
-  consonantMatch: ['exact', 'voicing', 'family', 'any', 'deleted'],
+  consonantMatch: ['exact', 'voicing', 'familyVoicing', 'family', 'any', 'deleted'],
   vowelMatch: ['exact', 'shifted', 'any', 'deleted'],
   stress: ['ignore', 'stressedUnstressed', 'exact'],
-  allowBetween: ['none', 'consonants', 'vowels', 'any'],
+  allowBetween: ['none', 'consonantsNoNRL', 'consonants', 'vowels', 'any'],
   anchor: ['start', 'inside', 'end', 'whole'],
-  anchorEdge: ['none', 'consonants', 'vowels', 'any'],
-  preset: ['classic', 'perfect', 'slant', 'assonance', 'consonance', 'multi', 'custom'],
+  anchorEdge: ['none', 'consonantsNoNRL', 'consonants', 'vowels', 'any'],
+  rhymeFilter: ['all', 'noPerfect', 'noRhymes'],
+  pos: ['any', 'n', 'v', 'a', 'r'],
+  commonness: ['common', 'known', 'all'],
+  stressFilter: ['any', 'samePattern', 'sameSyllables'],
+  safety: ['any', 'clean'],
+  groupBy: [
+    'syllables', 'syllablesStress', 'firstLetter', 'stressedVowel', 'rhymeTail', 'pos',
+    'commonness', 'letterCount', 'none',
+  ],
 } as const;
 
 /** Validates settings read from storage, falling back to defaults field by field. */
 export function sanitizeRhymeSettings(raw: unknown): AdvancedRhymeSettings {
-  const out: AdvancedRhymeSettings = { ...DEFAULT_RHYME_SETTINGS, exclude: [...DEFAULT_RHYME_SETTINGS.exclude] };
+  const out: AdvancedRhymeSettings = { ...DEFAULT_RHYME_SETTINGS };
   if (!raw || typeof raw !== 'object') return out;
   const obj = raw as Record<string, unknown>;
   for (const key of Object.keys(ENUMS) as Array<keyof typeof ENUMS>) {
@@ -151,12 +254,6 @@ export function sanitizeRhymeSettings(raw: unknown): AdvancedRhymeSettings {
     if (typeof value === 'string' && (ENUMS[key] as readonly string[]).includes(value)) {
       (out as unknown as Record<string, unknown>)[key] = value;
     }
-  }
-  if (typeof obj.checkAllPronunciations === 'boolean') {
-    out.checkAllPronunciations = obj.checkAllPronunciations;
-  }
-  if (Array.isArray(obj.exclude)) {
-    out.exclude = RHYME_TYPES.filter((t) => (obj.exclude as unknown[]).includes(t));
   }
   return out;
 }
@@ -171,13 +268,21 @@ export function isVowel(p: string): boolean {
   return VOWEL_RE.test(p);
 }
 
-function base(p: string): string {
+export function basePhoneme(p: string): string {
   return p.replace(/[012]$/, '');
 }
 
 function stressOf(p: string): string {
   const m = /[012]$/.exec(p);
   return m ? m[0] : '0';
+}
+
+/** "SU" style stress map: S for a stressed vowel (primary or secondary), U for unstressed. */
+export function stressMap(phonemes: string[]): string {
+  return phonemes
+    .filter(isVowel)
+    .map((p) => (stressOf(p) === '0' ? 'U' : 'S'))
+    .join('');
 }
 
 const VOICING_MATES: Record<string, string> = {
@@ -190,6 +295,10 @@ const VOICING_MATES: Record<string, string> = {
   SH: 'ZH', ZH: 'SH',
   CH: 'JH', JH: 'CH',
 };
+
+const VOICED = new Set([
+  'B', 'D', 'G', 'V', 'DH', 'Z', 'ZH', 'JH', 'M', 'N', 'NG', 'L', 'R', 'W', 'Y',
+]);
 
 const CONSONANT_FAMILIES: Record<string, string> = {
   P: 'stop', B: 'stop', T: 'stop', D: 'stop', K: 'stop', G: 'stop',
@@ -224,9 +333,12 @@ function consonantMatches(pattern: string, cand: string, mode: ConsonantMatch): 
   if (mode === 'any') return true;
   if (pattern === cand) return true;
   if (mode === 'exact' || mode === 'deleted') return false;
-  if (VOICING_MATES[pattern] === cand) return true;
-  if (mode === 'voicing') return false;
-  return CONSONANT_FAMILIES[pattern] !== undefined && CONSONANT_FAMILIES[pattern] === CONSONANT_FAMILIES[cand];
+  if (mode === 'voicing') return VOICING_MATES[pattern] === cand;
+  const sameFamily =
+    CONSONANT_FAMILIES[pattern] !== undefined &&
+    CONSONANT_FAMILIES[pattern] === CONSONANT_FAMILIES[cand];
+  if (mode === 'familyVoicing') return sameFamily && VOICED.has(pattern) === VOICED.has(cand);
+  return sameFamily;
 }
 
 function stressMatches(pattern: string, cand: string, mode: StressSensitivity): boolean {
@@ -245,21 +357,32 @@ function vowelMatches(
 ): boolean {
   if (!stressMatches(pattern, cand, stress)) return false;
   if (mode === 'any') return true;
-  const a = base(pattern);
-  const b = base(cand);
+  const a = basePhoneme(pattern);
+  const b = basePhoneme(cand);
   if (a === b) return true;
   if (mode === 'shifted') return VOWEL_NEIGHBOURS[a]?.includes(b) ?? false;
   return false;
 }
 
+const NRL = new Set(['N', 'R', 'L']);
+
 function inClass(p: string, cls: SoundClass): boolean {
-  if (cls === 'any') return true;
-  if (cls === 'none') return false;
-  return cls === 'vowels' ? isVowel(p) : !isVowel(p);
+  switch (cls) {
+    case 'any':
+      return true;
+    case 'none':
+      return false;
+    case 'vowels':
+      return isVowel(p);
+    case 'consonants':
+      return !isVowel(p);
+    case 'consonantsNoNRL':
+      return !isVowel(p) && !NRL.has(p);
+  }
 }
 
 // ---------------------------------------------------------------------------
-// Steps 2–4: build the pattern
+// Steps 2–4: build the pattern(s)
 // ---------------------------------------------------------------------------
 
 function vowelIndices(phonemes: string[]): number[] {
@@ -270,52 +393,112 @@ function vowelIndices(phonemes: string[]): number[] {
   return out;
 }
 
-export function extractSounds(phonemes: string[], extractor: SoundExtractor): string[] {
+/** Index of the last primary-stressed vowel (else secondary, else last vowel). */
+function stressedIndex(phonemes: string[]): number {
+  for (const digit of ['1', '2']) {
+    for (let i = phonemes.length - 1; i >= 0; i--) {
+      if (isVowel(phonemes[i]) && phonemes[i].endsWith(digit)) return i;
+    }
+  }
   const vowels = vowelIndices(phonemes);
+  return vowels.length ? vowels[vowels.length - 1] : 0;
+}
+
+function chunks(phonemes: string[], n: number): string[][] {
+  if (phonemes.length <= n) return [phonemes];
+  const out: string[][] = [];
+  for (let i = 0; i + n <= phonemes.length; i++) out.push(phonemes.slice(i, i + n));
+  return out;
+}
+
+/** Returns the piece(s) of the pronunciation to match. Chunk extractors return several. */
+export function extractPieces(phonemes: string[], extractor: SoundExtractor): string[][] {
+  const vowels = vowelIndices(phonemes);
+  const fromVowelFromEnd = (n: number) =>
+    vowels.length ? phonemes.slice(vowels[Math.max(0, vowels.length - n)]) : [...phonemes];
+  const stressed = stressedIndex(phonemes);
+
   switch (extractor) {
-    case 'endRhyme': {
-      let idx = -1;
-      for (const digit of ['1', '2']) {
-        for (let i = phonemes.length - 1; i >= 0; i--) {
-          if (isVowel(phonemes[i]) && phonemes[i].endsWith(digit)) {
-            idx = i;
-            break;
-          }
-        }
-        if (idx >= 0) break;
-      }
-      if (idx < 0) idx = vowels.length ? vowels[vowels.length - 1] : 0;
-      return phonemes.slice(idx);
+    case 'endRhyme':
+      return [phonemes.slice(stressed)];
+    case 'endRhymePlus': {
+      let start = stressed;
+      while (start > 0 && !isVowel(phonemes[start - 1])) start--;
+      return [phonemes.slice(start)];
     }
+    case 'stressedSyllable': {
+      let start = stressed;
+      while (start > 0 && !isVowel(phonemes[start - 1])) start--;
+      let end = stressed + 1;
+      while (end < phonemes.length && !isVowel(phonemes[end])) end++;
+      // Leave the last consonant before the next vowel to that vowel's syllable
+      if (end < phonemes.length && end - stressed > 1) end--;
+      return [phonemes.slice(start, end)];
+    }
+    case 'stressedVowel':
+      return [phonemes.slice(stressed, stressed + 1)];
+    case 'stressedPlus1':
+      return [phonemes.slice(stressed, stressed + 2)];
+    case 'stressedPlus2':
+      return [phonemes.slice(stressed, stressed + 3)];
+    case 'stressedPlus3':
+      return [phonemes.slice(stressed, stressed + 4)];
+    case 'firstTwo':
+      return [phonemes.slice(0, 2)];
+    case 'toFirstVowel':
+    case 'firstSyllable':
+      return [vowels.length ? phonemes.slice(0, vowels[0] + 1) : [...phonemes]];
+    case 'fromFirstVowel':
+      return [vowels.length ? phonemes.slice(vowels[0]) : [...phonemes]];
+    case 'fromSecondVowel':
+      return [vowels.length > 1 ? phonemes.slice(vowels[1]) : fromVowelFromEnd(1)];
     case 'lastSyllable':
+      return [fromVowelFromEnd(1)];
     case 'lastTwoSyllables':
-    case 'lastThreeSyllables': {
-      const n = extractor === 'lastSyllable' ? 1 : extractor === 'lastTwoSyllables' ? 2 : 3;
-      if (vowels.length === 0) return [...phonemes];
-      const idx = vowels[Math.max(0, vowels.length - n)];
-      return phonemes.slice(idx);
-    }
-    case 'firstSyllable': {
-      if (vowels.length === 0) return [...phonemes];
-      return phonemes.slice(0, vowels[0] + 1);
-    }
+      return [fromVowelFromEnd(2)];
+    case 'lastThreeSyllables':
+      return [fromVowelFromEnd(3)];
     case 'vowels':
-      return phonemes.filter(isVowel);
+      return [phonemes.filter(isVowel)];
     case 'consonants':
-      return phonemes.filter((p) => !isVowel(p));
+      return [phonemes.filter((p) => !isVowel(p))];
+    case 'outerSounds': {
+      if (phonemes.length < 2) return [[...phonemes]];
+      const inner = phonemes.slice(1, -1).filter(isVowel);
+      return [[phonemes[0], ...inner, phonemes[phonemes.length - 1]]];
+    }
+    case 'chunk3':
+      return chunks(phonemes, 3);
+    case 'chunk4':
+      return chunks(phonemes, 4);
+    case 'chunk5':
+      return chunks(phonemes, 5);
     case 'wholeWord':
     default:
-      return [...phonemes];
+      return [[...phonemes]];
   }
 }
 
-/** The sequence of sounds (after extraction, ordering and deletion) a candidate must contain. */
+/** The first extracted piece. */
+export function extractSounds(phonemes: string[], extractor: SoundExtractor): string[] {
+  return extractPieces(phonemes, extractor)[0] ?? [];
+}
+
+/** The sound patterns (after extraction, ordering and deletion) a candidate must contain. */
+export function buildPatterns(phonemes: string[], settings: AdvancedRhymeSettings): string[][] {
+  return extractPieces(phonemes, settings.extractor)
+    .map((piece) => (settings.order === 'reversed' ? [...piece].reverse() : piece))
+    .map((piece) =>
+      piece.filter((p) =>
+        isVowel(p) ? settings.vowelMatch !== 'deleted' : settings.consonantMatch !== 'deleted'
+      )
+    )
+    .filter((piece) => piece.length > 0);
+}
+
+/** The first pattern, for display and simple callers. */
 export function buildPattern(phonemes: string[], settings: AdvancedRhymeSettings): string[] {
-  let piece = extractSounds(phonemes, settings.extractor);
-  if (settings.order === 'reversed') piece = [...piece].reverse();
-  return piece.filter((p) =>
-    isVowel(p) ? settings.vowelMatch !== 'deleted' : settings.consonantMatch !== 'deleted'
-  );
+  return buildPatterns(phonemes, settings)[0] ?? [];
 }
 
 /** For vowel-only / consonant-only extractors, candidates are compared on the same projection. */
@@ -326,7 +509,7 @@ function projectCandidate(phonemes: string[], extractor: SoundExtractor): string
 }
 
 // ---------------------------------------------------------------------------
-// Steps 5–7: match a candidate pronunciation against the pattern
+// Steps 5–7: match a candidate pronunciation against a pattern
 // ---------------------------------------------------------------------------
 
 export function matchesPattern(
@@ -386,9 +569,9 @@ export function matchesPattern(
 /** The candidate's sounds from the vowel that lines up with the start of the query's rhyme tail. */
 function alignedTail(candPhonemes: string[], vowelCount: number): string[] {
   const vowels = vowelIndices(candPhonemes);
-  if (vowels.length === 0) return candPhonemes.map(base);
+  if (vowels.length === 0) return candPhonemes.map(basePhoneme);
   const idx = vowels[Math.max(0, vowels.length - Math.max(1, vowelCount))];
-  return candPhonemes.slice(idx).map(base);
+  return candPhonemes.slice(idx).map(basePhoneme);
 }
 
 /**
@@ -404,9 +587,11 @@ export function classifyRhyme(
   candPhonemes: string[]
 ): RhymeType {
   if (queryWord === candWord) return 'identical';
-  if (queryPhonemes.map(base).join(' ') === candPhonemes.map(base).join(' ')) return 'identical';
+  if (queryPhonemes.map(basePhoneme).join(' ') === candPhonemes.map(basePhoneme).join(' ')) {
+    return 'identical';
+  }
 
-  const qt = extractSounds(queryPhonemes, 'endRhyme').map(base);
+  const qt = extractSounds(queryPhonemes, 'endRhyme').map(basePhoneme);
   const ct = alignedTail(candPhonemes, qt.filter(isVowel).length);
   if (qt.join(' ') === ct.join(' ')) return 'perfect';
 
@@ -417,10 +602,19 @@ export function classifyRhyme(
 
   if (qv === cv) {
     const close =
-      qc.length === cc.length &&
-      qc.every((p, i) => consonantMatches(p, cc[i], 'family'));
+      qc.length === cc.length && qc.every((p, i) => consonantMatches(p, cc[i], 'family'));
     return close ? 'slant' : 'assonance';
   }
   if (qc.length > 0 && qc.join(' ') === cc.join(' ')) return 'consonance';
   return 'other';
 }
+
+/** Rhyme types hidden by each rhyme filter. */
+export function excludedTypes(filter: RhymeFilter): Set<RhymeType> {
+  if (filter === 'noPerfect') return new Set(['identical', 'perfect']);
+  if (filter === 'noRhymes') return new Set(['identical', 'perfect', 'slant']);
+  return new Set();
+}
+
+/** Words ranked within this many most-frequent spoken words count as "common". */
+export const COMMON_RANK = 15000;

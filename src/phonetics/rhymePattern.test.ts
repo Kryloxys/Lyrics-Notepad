@@ -4,6 +4,7 @@ import { dictionary as cmuRawDictionary } from 'cmu-pronouncing-dictionary';
 import { buildParsedDictionary, findAdvancedRhymes } from './engine';
 import {
   buildPattern,
+  buildPatterns,
   classifyRhyme,
   DEFAULT_RHYME_SETTINGS,
   extractSounds,
@@ -101,12 +102,28 @@ test('classifyRhyme labels matches', () => {
 });
 
 test('sanitizeRhymeSettings drops bad values', () => {
-  const s = sanitizeRhymeSettings({ extractor: 'bogus', order: 'reversed', exclude: ['perfect', 'x'], checkAllPronunciations: false });
+  const s = sanitizeRhymeSettings({ extractor: 'bogus', order: 'reversed', preset: 'slant', commonness: 'all' });
   assert.equal(s.extractor, DEFAULT_RHYME_SETTINGS.extractor);
   assert.equal(s.order, 'reversed');
-  assert.deepEqual(s.exclude, ['perfect']);
-  assert.equal(s.checkAllPronunciations, false);
+  assert.equal(s.preset, DEFAULT_RHYME_SETTINGS.preset);
+  assert.equal(s.commonness, 'all');
   assert.deepEqual(sanitizeRhymeSettings(null), DEFAULT_RHYME_SETTINGS);
+});
+
+test('settingsForPreset keeps filters and grouping', () => {
+  const start = { ...DEFAULT_RHYME_SETTINGS, safety: 'clean' as const, groupBy: 'pos' as const };
+  const next = settingsForPreset('assonance', start);
+  assert.equal(next.preset, 'assonance');
+  assert.equal(next.extractor, 'vowels');
+  assert.equal(next.safety, 'clean');
+  assert.equal(next.groupBy, 'pos');
+});
+
+test('every preset builds a non-empty pattern for a normal word', () => {
+  for (const id of Object.keys(RHYME_PRESETS) as Array<keyof typeof RHYME_PRESETS>) {
+    const s = settingsForPreset(id, DEFAULT_RHYME_SETTINGS);
+    assert.ok(buildPatterns(['M', 'IH1', 'D', 'N', 'AY2', 'T'], s)[0].length > 0, id);
+  }
 });
 
 const fullDict = buildParsedDictionary(cmuRawDictionary);
@@ -115,21 +132,66 @@ test('findAdvancedRhymes: perfect preset on the full CMU dictionary', () => {
   const res = findAdvancedRhymes(fullDict, 'night', settingsForPreset('perfect', DEFAULT_RHYME_SETTINGS));
   const words = res.advanced!.matches.map((m) => m.word);
   for (const w of ['light', 'bite', 'tonight', 'satellite']) assert.ok(words.includes(w), w);
-  assert.ok(!words.includes('night'));
-  assert.ok(!words.includes('knight'), 'homophones are excluded as identical');
-  assert.ok(res.advanced!.matches.every((m) => m.type === 'perfect'));
+  assert.ok(!words.includes('night'), 'the query word itself is left out');
+  assert.ok(res.advanced!.matches.every((m) => m.type === 'perfect' || m.type === 'identical'));
   assert.deepEqual(res.advanced!.pattern, ['AY1', 'T']);
 });
 
-test('findAdvancedRhymes: slant preset finds near rhymes and drops perfect ones', () => {
-  const res = findAdvancedRhymes(fullDict, 'night', settingsForPreset('slant', DEFAULT_RHYME_SETTINGS));
+test('findAdvancedRhymes: hiding perfect rhymes keeps near rhymes', () => {
+  const res = findAdvancedRhymes(fullDict, 'night', {
+    ...settingsForPreset('best', DEFAULT_RHYME_SETTINGS),
+    rhymeFilter: 'noPerfect',
+  });
   const words = res.advanced!.matches.map((m) => m.word);
   assert.ok(words.includes('ride'));
   assert.ok(!words.includes('light'));
+  assert.ok(!words.includes('knight'));
+});
+
+test('findAdvancedRhymes: homophones and alliteration presets', () => {
+  const homo = findAdvancedRhymes(fullDict, 'night', settingsForPreset('homophone', DEFAULT_RHYME_SETTINGS));
+  const homoWords = homo.advanced!.matches.map((m) => m.word);
+  assert.ok(homoWords.includes('knight'));
+  assert.ok(!homoWords.includes('light'));
+  const allit = findAdvancedRhymes(fullDict, 'bat', settingsForPreset('alliteration', DEFAULT_RHYME_SETTINGS), 1, 20000);
+  const words = allit.advanced!.matches.map((m) => m.word);
+  assert.ok(words.includes('ball') && words.includes('bed'));
+  assert.ok(!words.includes('cat'));
+});
+
+test('findAdvancedRhymes: reports pronunciations and honours the pick', () => {
+  const all = findAdvancedRhymes(fullDict, 'read', settingsForPreset('perfect', DEFAULT_RHYME_SETTINGS));
+  assert.ok(all.advanced!.pronunciations.length >= 2);
+  assert.deepEqual(all.advanced!.used, all.advanced!.pronunciations.map((_, i) => i));
+  const first = all.advanced!.pronunciations[0].join(' ');
+  const idx = first.includes('IY') ? 0 : 1;
+  const picked = findAdvancedRhymes(fullDict, 'read', settingsForPreset('perfect', DEFAULT_RHYME_SETTINGS), 1, 1500, [idx]);
+  const words = picked.advanced!.matches.map((m) => m.word);
+  assert.ok(words.includes('seed'));
+  assert.ok(!words.includes('bed'));
+});
+
+test('findAdvancedRhymes: word filters use the word info table', () => {
+  const dict = buildParsedDictionary({
+    night: 'N AY1 T',
+    light: 'L AY1 T',
+    bite: 'B AY1 T',
+    kite: 'K AY1 T',
+    blight: 'B L AY1 T',
+    __wordinfo__: 'light\t200\tn\t\nbite\t9000\tnv\t\nkite\t20000\tn\tx',
+  });
+  const base = settingsForPreset('perfect', DEFAULT_RHYME_SETTINGS);
+  const words = (s: AdvancedRhymeSettings) =>
+    findAdvancedRhymes(dict, 'night', s).advanced!.matches.map((m) => m.word);
+  assert.deepEqual(words({ ...base, commonness: 'all' }), ['light', 'bite', 'kite', 'blight']);
+  assert.deepEqual(words({ ...base, commonness: 'known' }), ['light', 'bite', 'kite']);
+  assert.deepEqual(words({ ...base, commonness: 'common' }), ['light', 'bite']);
+  assert.deepEqual(words({ ...base, pos: 'v' }), ['bite']);
+  assert.deepEqual(words({ ...base, safety: 'clean' }), ['light', 'bite']);
 });
 
 test('findAdvancedRhymes: reversed end rhyme of night finds words ending in T AY', () => {
-  const res = findAdvancedRhymes(fullDict, 'night', { ...RHYME_PRESETS.perfect, preset: 'custom', order: 'reversed', exclude: [] });
+  const res = findAdvancedRhymes(fullDict, 'night', custom({ order: 'reversed', commonness: 'all' }));
   const words = res.advanced!.matches.map((m) => m.word);
   assert.deepEqual(res.advanced!.pattern, ['T', 'AY1']);
   assert.ok(words.includes('tie'));

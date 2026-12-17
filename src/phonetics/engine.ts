@@ -11,10 +11,13 @@ import type {
 } from './types';
 import type { AdvancedRhymeMatch } from './types';
 import {
-  buildPattern,
+  buildPatterns,
   classifyRhyme,
+  COMMON_RANK,
+  excludedTypes,
   matchesPattern,
   RHYME_TYPES,
+  stressMap,
   type AdvancedRhymeSettings,
 } from './rhymePattern';
 
@@ -26,7 +29,35 @@ export interface ParsedDictionary {
   byVowel: Map<string, string[]>;
   byEndSyllable: Map<string, string[]>;
   byTwoSylEnd: Map<string, string[]>;
+  /** Commonness rank, part of speech and explicit flag per word (may be empty). */
+  info: Map<string, WordInfo>;
   wordCount: number;
+}
+
+export interface WordInfo {
+  /** Rank in spoken-English frequency (1 = most common); undefined if unknown. */
+  rank?: number;
+  /** Part-of-speech letters: n noun, v verb, a adjective, r adverb, o other. */
+  pos: string;
+  explicit: boolean;
+}
+
+/** Key in the dictionary asset that carries the word-info table instead of a pronunciation. */
+export const WORD_INFO_KEY = '__wordinfo__';
+
+export function parseWordInfo(table: string | undefined): Map<string, WordInfo> {
+  const info = new Map<string, WordInfo>();
+  if (!table) return info;
+  for (const line of table.split('\n')) {
+    const [word, rank, pos, flag] = line.split('\t');
+    if (!word) continue;
+    info.set(word, {
+      rank: rank ? Number(rank) : undefined,
+      pos: pos ?? '',
+      explicit: flag === 'x',
+    });
+  }
+  return info;
 }
 
 export const RHYME_PALETTE_SIZE = 12;
@@ -230,6 +261,7 @@ export function buildParsedDictionary(rawDict: RawDictionary): ParsedDictionary 
   const byTwoSylEnd = new Map<string, string[]>();
 
   for (const [rawKey, rawPron] of Object.entries(rawDict)) {
+    if (rawKey.startsWith('__')) continue;
     const phonemes = cleanCmuPronunciation(rawPron);
     if (phonemes.length === 0) continue;
 
@@ -287,6 +319,7 @@ export function buildParsedDictionary(rawDict: RawDictionary): ParsedDictionary 
     byVowel,
     byEndSyllable,
     byTwoSylEnd,
+    info: parseWordInfo(rawDict[WORD_INFO_KEY]),
     wordCount: byWord.size,
   };
 }
@@ -1364,13 +1397,16 @@ const ADVANCED_CANDIDATE_RE = /^[a-z]+$/;
 /**
  * Rhyme search driven by the user's advanced settings: scans every dictionary
  * word and keeps those with a pronunciation that fits the query's sound pattern.
+ * `pronunciations` picks which of the query's pronunciations to use (indexes
+ * into its dictionary entries); by default every one is used.
  */
 export function findAdvancedRhymes(
   dict: ParsedDictionary,
   query: string,
   settings: AdvancedRhymeSettings,
   requestId = 1,
-  limit = 600
+  limit = 1500,
+  pronunciations?: number[]
 ): RhymeSearchResult {
   const norm = normalizeToken(query);
   const entries = norm ? lookupWordEntries(dict, norm) : [];
@@ -1381,48 +1417,75 @@ export function findAdvancedRhymes(
     entry: primary,
     perfectRhymes: [],
     slantRhymes: [],
-    advanced: { pattern: [], total: 0, matches: [] },
+    advanced: { pattern: [], total: 0, matches: [], pronunciations: entries.map((e) => e.phonemes), used: [] },
   };
   if (!primary) return { ...empty, advanced: null };
 
-  const queryVariants = settings.checkAllPronunciations ? entries : [primary];
-  const patterns = queryVariants
-    .map((entry) => ({ entry, pattern: buildPattern(entry.phonemes, settings) }))
-    .filter((p) => p.pattern.length > 0);
-  if (patterns.length === 0) return empty;
+  let used = (pronunciations ?? [])
+    .filter((i) => Number.isInteger(i) && i >= 0 && i < entries.length);
+  if (used.length === 0) used = entries.map((_, i) => i);
+  const patterns = used.flatMap((i) =>
+    buildPatterns(entries[i].phonemes, settings)
+      .filter((pattern) => pattern.length > 0)
+      .map((pattern) => ({ entry: entries[i], pattern }))
+  );
+  const base = { ...empty.advanced!, used };
+  if (patterns.length === 0) return { ...empty, advanced: base };
 
-  const excluded = new Set(settings.exclude);
+  const excluded = excludedTypes(settings.rhymeFilter);
   const typeRank = new Map(RHYME_TYPES.map((t, i) => [t, i]));
+  const hasInfo = dict.info.size > 0;
+  const queryStress = new Set(used.map((i) => stressMap(entries[i].phonemes)));
+  const querySyllables = new Set(used.map((i) => entries[i].syllables));
   const matches: AdvancedRhymeMatch[] = [];
 
   for (const [word, wordEntries] of dict.byWord) {
-    if (!ADVANCED_CANDIDATE_RE.test(word)) continue;
-    const candidates = settings.checkAllPronunciations ? wordEntries : wordEntries.slice(0, 1);
+    if (word === norm || !ADVANCED_CANDIDATE_RE.test(word)) continue;
+    const info = dict.info.get(word);
+    if (hasInfo) {
+      if (settings.safety === 'clean' && info?.explicit) continue;
+      if (settings.commonness === 'common' && !(info?.rank !== undefined && info.rank <= COMMON_RANK)) continue;
+      if (settings.commonness === 'known' && info?.rank === undefined) continue;
+      if (settings.pos !== 'any' && !(info?.pos ?? '').includes(settings.pos)) continue;
+    }
     let best: AdvancedRhymeMatch | null = null;
-    for (const cand of candidates) {
+    for (const cand of wordEntries) {
+      const candStress = stressMap(cand.phonemes);
+      if (settings.stressFilter === 'samePattern' && !queryStress.has(candStress)) continue;
+      if (settings.stressFilter === 'sameSyllables' && !querySyllables.has(cand.syllables)) continue;
       for (const { entry, pattern } of patterns) {
         if (!matchesPattern(pattern, cand.phonemes, settings)) continue;
         const type = classifyRhyme(norm, entry.phonemes, word, cand.phonemes);
         if (excluded.has(type)) continue;
         if (!best || typeRank.get(type)! < typeRank.get(best.type)!) {
-          best = { word, syllables: cand.syllables, phonemes: cand.phonemes, type };
+          best = {
+            word,
+            syllables: cand.syllables,
+            phonemes: cand.phonemes,
+            type,
+            stress: candStress,
+            rank: info?.rank,
+            pos: info?.pos ?? '',
+          };
         }
       }
     }
     if (best) matches.push(best);
   }
 
+  // Homophones and re-spellings go last: they are rarely what a writer wants
+  const sortRank = (t: AdvancedRhymeMatch['type']) => (t === 'identical' ? 99 : typeRank.get(t)!);
   matches.sort(
     (a, b) =>
-      typeRank.get(a.type)! - typeRank.get(b.type)! ||
-      Math.abs(a.syllables - primary.syllables) - Math.abs(b.syllables - primary.syllables) ||
-      a.word.length - b.word.length ||
+      sortRank(a.type) - sortRank(b.type) ||
+      (a.rank ?? Infinity) - (b.rank ?? Infinity) ||
       a.word.localeCompare(b.word)
   );
 
   return {
     ...empty,
     advanced: {
+      ...base,
       pattern: patterns[0].pattern,
       total: matches.length,
       matches: matches.slice(0, limit),

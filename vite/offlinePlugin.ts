@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { dictionary as cmuDictionary } from 'cmu-pronouncing-dictionary';
 import type { Plugin, ResolvedConfig } from 'vite';
+import { buildWordInfo } from './wordInfo';
 
 /**
  * Offline support for Cadence.
@@ -19,7 +20,12 @@ const NOTICES_PATH = path.resolve(__dirname, '../src/legal/third-party-notices.t
 const SW_TEMPLATE_PATH = path.resolve(__dirname, 'service-worker.template.js');
 
 function buildDictionaryAsset() {
-  const json = JSON.stringify(cmuDictionary);
+  // The word-info table (commonness, part of speech, explicit flag) rides in
+  // the same asset under a key that can never be a dictionary word.
+  const json = JSON.stringify({
+    ...cmuDictionary,
+    __wordinfo__: buildWordInfo(Object.keys(cmuDictionary)),
+  });
   const hash = createHash('sha256').update(json).digest('hex').slice(0, 10);
   return { json, hash, fileName: `cmudict.${hash}.json` };
 }
