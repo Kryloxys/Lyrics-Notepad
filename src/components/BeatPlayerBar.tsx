@@ -15,6 +15,8 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { MicMonitorControl } from './MicMonitorControl';
+import { useMicMonitor } from '../audio/micMonitor';
 import { analyzeAudioPcm, type BeatAnalysisResult } from '../audio/beatAnalyzer';
 import {
   beatIdFor,
@@ -57,6 +59,8 @@ export function BeatPlayerBar() {
     null
   );
   const [audioError, setAudioError] = useState<string | null>(null);
+
+  const micMonitor = useMicMonitor();
 
   // Saved beats (kept in this browser's IndexedDB)
   const currentFileRef = useRef<File | null>(null);
@@ -457,7 +461,10 @@ export function BeatPlayerBar() {
               &amp; key
             </span>
           </div>
-          {libraryMenu}
+          <div className="flex items-center gap-1.5">
+            <MicMonitorControl monitor={micMonitor} />
+            {libraryMenu}
+          </div>
         </div>
       ) : (
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
@@ -631,6 +638,8 @@ export function BeatPlayerBar() {
                 <Bookmark className="w-4 h-4" aria-hidden="true" />
               )}
             </button>
+
+            <MicMonitorControl monitor={micMonitor} />
 
             {libraryMenu}
 

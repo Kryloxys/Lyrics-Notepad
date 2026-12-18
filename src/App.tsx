@@ -811,7 +811,7 @@ export default function App() {
   return (
     <div className="flex flex-col h-screen bg-slate-50 text-slate-900 dark:bg-[#0B0D11] dark:text-slate-100">
       {/* Top Bar: 3-zone contract */}
-      <header className="flex items-center justify-between gap-4 lg:gap-8 px-4 lg:px-6 py-3.5 bg-white dark:bg-[#0F1218] border-b border-slate-200 dark:border-[#1E2430] shrink-0">
+      <header className="flex items-center justify-between gap-2 sm:gap-4 lg:gap-8 px-3 sm:px-4 lg:px-6 py-3.5 bg-white dark:bg-[#0F1218] border-b border-slate-200 dark:border-[#1E2430] shrink-0">
         <div className="flex items-center gap-3 min-w-0">
           <a
             href="#top"
@@ -819,7 +819,7 @@ export default function App() {
               e.preventDefault();
               editorRef.current?.focus();
             }}
-            className="font-display text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0"
+            className="font-display text-lg sm:text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0"
           >
             Rhyme Book
           </a>
@@ -850,7 +850,7 @@ export default function App() {
         </div>
 
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <CloudSyncButton sync={cloudSync} />
 
           <button
@@ -867,6 +867,7 @@ export default function App() {
           <button
             type="button"
             onClick={handleSaveButtonClick}
+            aria-label="Save writing"
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-[#262E3D] bg-white dark:bg-[#171C26] text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-[#1E2430] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             {justSavedBanner ? (
@@ -877,7 +878,7 @@ export default function App() {
             ) : (
               <>
                 <Bookmark className="w-3.5 h-3.5" aria-hidden="true" />
-                Save
+                <span className="hidden sm:inline">Save</span>
               </>
             )}
           </button>
