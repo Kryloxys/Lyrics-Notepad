@@ -3,6 +3,7 @@ import {
   buildParsedDictionary,
   findAdvancedRhymes,
   findRhymesForWord,
+  normalizeToken,
   type ParsedDictionary,
 } from './engine';
 import {
@@ -87,13 +88,22 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
     }
 
     if (msg.type === 'FIND_RHYMES') {
-      const result =
+      const results = msg.queries.map((query) =>
         msg.settings && msg.settings.preset !== 'classic'
-          ? findAdvancedRhymes(dict, msg.query, msg.settings, msg.requestId, undefined, msg.pronunciations)
-          : findRhymesForWord(dict, msg.query, msg.requestId, msg.limit ?? 48);
+          ? findAdvancedRhymes(
+              dict,
+              query,
+              msg.settings,
+              msg.requestId,
+              undefined,
+              msg.pronunciations?.[normalizeToken(query)]
+            )
+          : findRhymesForWord(dict, query, msg.requestId, msg.limit ?? 48)
+      );
       const response: WorkerResponse = {
         type: 'RHYME_SEARCH_RESULT',
-        result,
+        requestId: msg.requestId,
+        results,
       };
       self.postMessage(response);
     }
