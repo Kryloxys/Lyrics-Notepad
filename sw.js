@@ -1,15 +1,15 @@
 /* Cadence service worker — generated at build time by vite/offlinePlugin.ts. */
 /* eslint-disable no-restricted-globals */
 
-const CACHE_VERSION = '28747b508429';
+const CACHE_VERSION = 'da686ccd0233';
 const APP_CACHE_PREFIX = 'cadence-app-';
 const APP_CACHE = APP_CACHE_PREFIX + CACHE_VERSION;
 const FONT_CACHE = 'cadence-fonts-v1';
 const DICTIONARY_FILE = 'cmudict.fba36ea78c.json';
 const PRECACHE_FILES = [
   "assets/editor.worker-DoNI_QNq.js",
-  "assets/index-DRoBWMpX.css",
-  "assets/index-GH9L-Wl0.js",
+  "assets/index-6HIiUYUD.css",
+  "assets/index-DFulUO8m.js",
   "assets/rhymeWorker-MNHUzfrP.js",
   "icon.svg",
   "index.html",
