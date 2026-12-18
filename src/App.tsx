@@ -821,7 +821,7 @@ export default function App() {
             }}
             className="font-display text-xl font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0"
           >
-            Cadence
+            Rhyme Book
           </a>
           {!isOnline && (
             <span

@@ -11,7 +11,7 @@ export function registerServiceWorker(): void {
     navigator.serviceWorker
       .register(`${import.meta.env.BASE_URL}sw.js`)
       .catch((err) => {
-        console.warn('Cadence: service worker registration failed', err);
+        console.warn('Rhyme Book: service worker registration failed', err);
       });
 
     navigator.storage?.persist?.().catch(() => {

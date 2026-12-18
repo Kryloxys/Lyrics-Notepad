@@ -14,7 +14,8 @@ test('saved beats can be stored, listed, reopened and removed', async () => {
   const a = await saveBeat(fakeFile('loop.mp3', [1, 2, 3]), { bpm: 92, key: 'C Minor' }, idb);
   await new Promise((r) => setTimeout(r, 2));
   await saveBeat(fakeFile('drill.wav', [4, 5]), { bpm: null, key: null }, idb);
-  // Saving the same file again keeps one copy
+  // Saving the same file again keeps one copy (and moves it to the top)
+  await new Promise((r) => setTimeout(r, 2));
   await saveBeat(fakeFile('loop.mp3', [1, 2, 3]), { bpm: 92, key: 'C Minor' }, idb);
 
   const list = await listSavedBeats(idb);
