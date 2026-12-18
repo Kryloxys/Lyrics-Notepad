@@ -147,11 +147,12 @@ export type WorkerRequest =
   | {
       type: 'FIND_RHYMES';
       requestId: number;
-      query: string;
+      /** One or more words; each gets its own result. */
+      queries: string[];
       limit?: number;
       settings?: AdvancedRhymeSettings;
-      /** Which query pronunciations to use (advanced search only). */
-      pronunciations?: number[];
+      /** Per word (lower case): which pronunciations to use (advanced search only). */
+      pronunciations?: Record<string, number[]>;
     };
 
 export type WorkerResponse =
@@ -169,7 +170,8 @@ export type WorkerResponse =
     }
   | {
       type: 'RHYME_SEARCH_RESULT';
-      result: RhymeSearchResult;
+      requestId: number;
+      results: RhymeSearchResult[];
     }
   | {
       type: 'ERROR';

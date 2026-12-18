@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  Bookmark,
+  BookmarkCheck,
+  Library,
   Loader2,
   Music2,
   Pause,
@@ -9,9 +12,18 @@ import {
   Upload,
   Volume2,
   VolumeX,
+  Trash2,
   X,
 } from 'lucide-react';
 import { analyzeAudioPcm, type BeatAnalysisResult } from '../audio/beatAnalyzer';
+import {
+  beatIdFor,
+  getSavedBeat,
+  listSavedBeats,
+  removeSavedBeat,
+  saveBeat,
+  type SavedBeatMeta,
+} from '../audio/beatLibrary';
 
 function formatTime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return '0:00';
@@ -45,6 +57,46 @@ export function BeatPlayerBar() {
     null
   );
   const [audioError, setAudioError] = useState<string | null>(null);
+
+  // Saved beats (kept in this browser's IndexedDB)
+  const currentFileRef = useRef<File | null>(null);
+  const libraryRef = useRef<HTMLDivElement | null>(null);
+  const [savedBeats, setSavedBeats] = useState<SavedBeatMeta[]>([]);
+  const [isLibraryOpen, setIsLibraryOpen] = useState(false);
+  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
+  const [libraryError, setLibraryError] = useState<string | null>(null);
+  const [isSavingBeat, setIsSavingBeat] = useState(false);
+
+  const refreshSavedBeats = async () => {
+    try {
+      setSavedBeats(await listSavedBeats());
+    } catch {
+      setLibraryError('Saved beats are unavailable in this browser.');
+    }
+  };
+
+  useEffect(() => {
+    void refreshSavedBeats();
+  }, []);
+
+  // Close the saved beats menu on outside click or Escape
+  useEffect(() => {
+    if (!isLibraryOpen) return;
+    const onDown = (e: PointerEvent) => {
+      if (libraryRef.current && !libraryRef.current.contains(e.target as Node)) {
+        setIsLibraryOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsLibraryOpen(false);
+    };
+    document.addEventListener('pointerdown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [isLibraryOpen]);
 
   useEffect(() => {
     return () => {
@@ -81,6 +133,7 @@ export function BeatPlayerBar() {
 
     const nextUrl = URL.createObjectURL(file);
     objectUrlRef.current = nextUrl;
+    currentFileRef.current = file;
 
     setAudioUrl(nextUrl);
     setTrackName(file.name);
@@ -189,6 +242,138 @@ export function BeatPlayerBar() {
     }
   };
 
+  const currentBeatId = currentFileRef.current
+    ? beatIdFor(currentFileRef.current.name, currentFileRef.current.size)
+    : null;
+  const isCurrentSaved = Boolean(currentBeatId && savedBeats.some((b) => b.id === currentBeatId));
+
+  const handleSaveBeat = async () => {
+    const file = currentFileRef.current;
+    if (!file || isSavingBeat) return;
+    setIsSavingBeat(true);
+    setLibraryError(null);
+    try {
+      if (isCurrentSaved) {
+        await removeSavedBeat(beatIdFor(file.name, file.size));
+      } else {
+        await saveBeat(file, { bpm: beatAnalysis?.bpm ?? null, key: beatAnalysis?.key ?? null });
+      }
+      await refreshSavedBeats();
+    } catch {
+      setLibraryError('Could not save this beat. Your browser storage may be full.');
+    } finally {
+      setIsSavingBeat(false);
+    }
+  };
+
+  const handleOpenSaved = async (id: string) => {
+    setLibraryError(null);
+    try {
+      const beat = await getSavedBeat(id);
+      if (!beat) {
+        await refreshSavedBeats();
+        return;
+      }
+      setIsLibraryOpen(false);
+      void loadAudioFile(new File([beat.blob], beat.name, { type: beat.type }));
+    } catch {
+      setLibraryError('Could not open that saved beat.');
+    }
+  };
+
+  const handleRemoveSaved = async (id: string) => {
+    setConfirmRemoveId(null);
+    try {
+      await removeSavedBeat(id);
+      await refreshSavedBeats();
+    } catch {
+      setLibraryError('Could not remove that saved beat.');
+    }
+  };
+
+  const libraryMenu = (
+    <div ref={libraryRef} className="relative shrink-0">
+      <button
+        type="button"
+        onClick={() => {
+          setIsLibraryOpen((v) => !v);
+          setConfirmRemoveId(null);
+        }}
+        aria-expanded={isLibraryOpen}
+        aria-haspopup="true"
+        aria-label={`Saved beats (${savedBeats.length})`}
+        title="Saved beats"
+        className="inline-flex items-center gap-1.5 px-2 py-1 text-xs font-medium rounded-md border border-slate-200 dark:border-[#262E3D] bg-white dark:bg-[#171C26] text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer whitespace-nowrap"
+      >
+        <Library className="w-3.5 h-3.5" aria-hidden="true" />
+        <span className="hidden sm:inline">Saved</span>
+        <span className="tabular-nums text-slate-400">{savedBeats.length}</span>
+      </button>
+      {isLibraryOpen && (
+        <div
+          role="dialog"
+          aria-label="Saved beats"
+          className="max-sm:fixed max-sm:inset-x-3 sm:absolute sm:right-0 sm:top-full mt-1.5 z-50 sm:w-[320px] rounded-lg border border-slate-200 dark:border-[#262E3D] bg-white dark:bg-[#12151C] shadow-xl p-1.5"
+        >
+          <p className="px-2 pt-1 pb-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+            Saved beats · stored in this browser
+          </p>
+          {savedBeats.length === 0 ? (
+            <p className="px-2 pb-2 text-xs text-slate-500 dark:text-slate-400">
+              No saved beats yet. Import a beat, then tap the bookmark to keep it here.
+            </p>
+          ) : (
+            <ul className="max-h-72 overflow-y-auto">
+              {savedBeats.map((beat) => (
+                <li
+                  key={beat.id}
+                  className={`flex items-center gap-1 rounded-md ${
+                    beat.id === currentBeatId ? 'bg-amber-500/10' : 'hover:bg-slate-100 dark:hover:bg-[#1A1F2A]'
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => void handleOpenSaved(beat.id)}
+                    className="flex-1 min-w-0 text-left px-2 py-1.5 cursor-pointer"
+                    title={`Load ${beat.name}`}
+                  >
+                    <span className="block text-xs font-medium text-slate-800 dark:text-slate-100 truncate">
+                      {beat.name}
+                    </span>
+                    <span className="block text-[10.5px] font-mono text-slate-500 dark:text-slate-400">
+                      {beat.bpm ? `${beat.bpm} BPM` : '— BPM'} · {beat.key ?? 'Key —'}
+                    </span>
+                  </button>
+                  {confirmRemoveId === beat.id ? (
+                    <button
+                      type="button"
+                      onClick={() => void handleRemoveSaved(beat.id)}
+                      className="px-2 py-1 mr-1 text-[11px] font-medium rounded-md bg-rose-600 text-white cursor-pointer"
+                    >
+                      Remove
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setConfirmRemoveId(beat.id)}
+                      aria-label={`Remove ${beat.name} from saved beats`}
+                      className="p-1.5 mr-1 rounded-md text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+          {libraryError && (
+            <p className="px-2 py-1.5 text-[11px] text-rose-600 dark:text-rose-400">{libraryError}</p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+
   const handleClearBeat = () => {
     loadTokenRef.current += 1;
     if (audioRef.current) {
@@ -198,6 +383,7 @@ export function BeatPlayerBar() {
       URL.revokeObjectURL(objectUrlRef.current);
       objectUrlRef.current = null;
     }
+    currentFileRef.current = null;
     setAudioUrl(null);
     setTrackName('');
     setIsPlaying(false);
@@ -271,6 +457,7 @@ export function BeatPlayerBar() {
               &amp; key
             </span>
           </div>
+          {libraryMenu}
         </div>
       ) : (
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
@@ -351,7 +538,7 @@ export function BeatPlayerBar() {
           </div>
 
           {/* Right: Auto-Detected BPM & Key + Volume + Swap/Remove */}
-          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 shrink-0 order-2 sm:order-3">
+          <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 max-w-full order-2 sm:order-3">
             {audioError ? (
               <span className="text-xs text-rose-600 dark:text-rose-400">
                 {audioError}
@@ -424,6 +611,28 @@ export function BeatPlayerBar() {
                 className="w-16 h-1.5 accent-amber-500 cursor-pointer"
               />
             </div>
+
+            <button
+              type="button"
+              onClick={() => void handleSaveBeat()}
+              disabled={isSavingBeat}
+              aria-pressed={isCurrentSaved}
+              aria-label={isCurrentSaved ? 'Remove beat from saved beats' : 'Save beat'}
+              title={isCurrentSaved ? 'Saved. Tap to remove from saved beats' : 'Save this beat for later'}
+              className={`p-1 rounded-md cursor-pointer disabled:opacity-50 ${
+                isCurrentSaved
+                  ? 'text-amber-600 dark:text-amber-400'
+                  : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+              }`}
+            >
+              {isCurrentSaved ? (
+                <BookmarkCheck className="w-4 h-4" aria-hidden="true" />
+              ) : (
+                <Bookmark className="w-4 h-4" aria-hidden="true" />
+              )}
+            </button>
+
+            {libraryMenu}
 
             <button
               type="button"

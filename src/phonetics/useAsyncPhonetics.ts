@@ -16,11 +16,16 @@ export interface AsyncPhoneticsState {
   dictionarySource: 'cache' | 'network' | 'fallback' | null;
   dictionaryWarning: string | null;
   analysis: LyricAnalysisResult | null;
-  searchResult: RhymeSearchResult | null;
+  /** One result per searched word, in the order typed. */
+  searchResults: RhymeSearchResult[] | null;
   isSearching: boolean;
   error: string | null;
   analyze: (text: string, mode: RhymeMode, filterStopwords: boolean) => void;
-  searchRhymes: (query: string, settings?: AdvancedRhymeSettings, pronunciations?: number[]) => void;
+  searchRhymes: (
+    query: string,
+    settings?: AdvancedRhymeSettings,
+    pronunciations?: Record<string, number[]>
+  ) => void;
 }
 
 export function useAsyncPhonetics(): AsyncPhoneticsState {
@@ -46,7 +51,7 @@ export function useAsyncPhonetics(): AsyncPhoneticsState {
     useState<AsyncPhoneticsState['dictionarySource']>(null);
   const [dictionaryWarning, setDictionaryWarning] = useState<string | null>(null);
   const [analysis, setAnalysis] = useState<LyricAnalysisResult | null>(null);
-  const [searchResult, setSearchResult] = useState<RhymeSearchResult | null>(null);
+  const [searchResults, setSearchResults] = useState<RhymeSearchResult[] | null>(null);
   const [isSearching, setIsSearching] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -94,8 +99,8 @@ export function useAsyncPhonetics(): AsyncPhoneticsState {
       }
 
       if (msg.type === 'RHYME_SEARCH_RESULT') {
-        if (msg.result.requestId === searchReqIdRef.current) {
-          setSearchResult(msg.result);
+        if (msg.requestId === searchReqIdRef.current) {
+          setSearchResults(msg.results);
           setIsSearching(false);
         }
         return;
@@ -160,17 +165,17 @@ export function useAsyncPhonetics(): AsyncPhoneticsState {
   const searchDebounceRef = useRef<number | null>(null);
 
   const searchRhymes = useCallback(
-    (query: string, settings?: AdvancedRhymeSettings, pronunciations?: number[]) => {
+    (query: string, settings?: AdvancedRhymeSettings, pronunciations?: Record<string, number[]>) => {
       const worker = workerRef.current;
       if (!worker) return;
       if (searchDebounceRef.current !== null) {
         window.clearTimeout(searchDebounceRef.current);
         searchDebounceRef.current = null;
       }
-      const trimmed = query.trim();
-      if (!trimmed) {
+      const queries = splitRhymeQuery(query);
+      if (queries.length === 0) {
         ++searchReqIdRef.current;
-        setSearchResult(null);
+        setSearchResults(null);
         setIsSearching(false);
         return;
       }
@@ -180,7 +185,7 @@ export function useAsyncPhonetics(): AsyncPhoneticsState {
         worker.postMessage({
           type: 'FIND_RHYMES',
           requestId: reqId,
-          query: trimmed,
+          queries,
           limit: 48,
           settings,
           pronunciations,
@@ -202,10 +207,28 @@ export function useAsyncPhonetics(): AsyncPhoneticsState {
     dictionarySource,
     dictionaryWarning,
     analysis,
-    searchResult,
+    searchResults,
     isSearching,
     error,
     analyze,
     searchRhymes,
   };
+}
+
+/** Most words one search can hold. */
+export const MAX_RHYME_QUERIES = 8;
+
+/** Splits "night, fire, rain" into unique words, keeping the typed order. */
+export function splitRhymeQuery(query: string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of query.split(',')) {
+    const word = part.trim();
+    const key = word.toLowerCase();
+    if (!word || seen.has(key)) continue;
+    seen.add(key);
+    out.push(word);
+    if (out.length === MAX_RHYME_QUERIES) break;
+  }
+  return out;
 }

@@ -41,6 +41,8 @@ interface LyricMonacoEditorProps {
   suppressedHighlights: HighlightSpan[];
   focusedGroupId: string | null;
   showSyllableMargins: boolean;
+  /** Editor font size in px. */
+  fontSize?: number;
   onActiveTokenChange: (token: WordToken | null) => void;
   onSelectionTargetsChange: (targets: TargetHighlightInput[]) => void;
   onCursorInfoChange: (lineNumber: number, hasExplicitSelection: boolean) => void;
@@ -108,6 +110,7 @@ export const LyricMonacoEditor = forwardRef<
     suppressedHighlights,
     focusedGroupId,
     showSyllableMargins,
+    fontSize = 15,
     onActiveTokenChange,
     onSelectionTargetsChange,
     onCursorInfoChange,
@@ -656,8 +659,8 @@ export const LyricMonacoEditor = forwardRef<
         onMount={handleMount}
         options={{
           fontFamily: '"JetBrains Mono", ui-monospace, SFMono-Regular, monospace',
-          fontSize: 15,
-          lineHeight: 28,
+          fontSize,
+          lineHeight: Math.round(fontSize * 1.87),
           padding: { top: 20, bottom: 24 },
           wordWrap: 'on',
           wrappingStrategy: 'advanced',
