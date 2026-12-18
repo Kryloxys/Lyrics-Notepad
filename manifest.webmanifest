@@ -1,6 +1,6 @@
 {
-  "name": "Cadence — Lyric Rhyme & Phonetic Studio",
-  "short_name": "Cadence",
+  "name": "Rhyme Book — Lyric Rhyme & Phonetic Studio",
+  "short_name": "Rhyme Book",
   "description": "Lyric editor with phonetic rhyme highlighting that works offline.",
   "start_url": "./",
   "scope": "./",
