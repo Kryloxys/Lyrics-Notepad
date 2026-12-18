@@ -100,7 +100,7 @@ export function SavedWritingsModal({
       const text = await file.text();
       const ok = onImportJson(text);
       if (!ok) {
-        setImportError('Invalid Cadence writing file.');
+        setImportError('Invalid Rhyme Book writing file.');
       } else {
         setImportError(null);
       }

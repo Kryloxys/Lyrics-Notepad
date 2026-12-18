@@ -1,6 +1,6 @@
-THIRD-PARTY NOTICES — Cadence
+THIRD-PARTY NOTICES — Rhyme Book
 
-Cadence includes the following third-party works. Their licences require the
+Rhyme Book includes the following third-party works. Their licences require the
 notices below to be kept with the software.
 
 

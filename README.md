@@ -1,4 +1,4 @@
-# Cadence — Lyric Rhyme & Phonetic Studio
+# Rhyme Book — Lyric Rhyme & Phonetic Studio
 
 A browser-based lyric editor that highlights rhymes (internal, end, multi-syllable
 and assonance) as you type, using the CMU Pronouncing Dictionary.
