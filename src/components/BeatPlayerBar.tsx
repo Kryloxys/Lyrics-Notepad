@@ -10,12 +10,12 @@ import {
   Repeat,
   RotateCcw,
   Upload,
-  Volume2,
-  VolumeX,
   Trash2,
   X,
 } from 'lucide-react';
 import { MicMonitorControl } from './MicMonitorControl';
+import { BeatMixControl } from './BeatMixControl';
+import { dbToGain, readBeatMix, writeBeatMix } from '../audio/beatGain';
 import { useMicMonitor } from '../audio/micMonitor';
 import { analyzeAudioPcm, type BeatAnalysisResult } from '../audio/beatAnalyzer';
 import {
@@ -48,7 +48,53 @@ export function BeatPlayerBar() {
   const [isPlaying, setIsPlaying] = useState(false);
   const [isLooping, setIsLooping] = useState(true);
   const [isMuted, setIsMuted] = useState(false);
-  const [volume, setVolume] = useState(0.85);
+  const [volume, setVolume] = useState(() => readBeatMix().volume);
+  const [gainDb, setGainDb] = useState(() => readBeatMix().gainDb);
+
+  // Beat gain runs through Web Audio, separate from the mic monitor's graph
+  const beatCtxRef = useRef<AudioContext | null>(null);
+  const beatGainRef = useRef<GainNode | null>(null);
+  const beatSourceElRef = useRef<HTMLAudioElement | null>(null);
+
+  const ensureBeatGraph = () => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    try {
+      if (!beatCtxRef.current) {
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+        if (!AudioCtx) return;
+        beatCtxRef.current = new AudioCtx();
+        beatGainRef.current = beatCtxRef.current.createGain();
+        beatGainRef.current.connect(beatCtxRef.current.destination);
+      }
+      const ctx = beatCtxRef.current;
+      if (beatSourceElRef.current !== audio && beatGainRef.current) {
+        ctx.createMediaElementSource(audio).connect(beatGainRef.current);
+        beatSourceElRef.current = audio;
+      }
+      if (beatGainRef.current) beatGainRef.current.gain.value = dbToGain(gainDb);
+      void ctx.resume().catch(() => {});
+    } catch {
+      // Without Web Audio the beat still plays, just without gain
+    }
+  };
+
+  useEffect(() => {
+    writeBeatMix({ volume, gainDb });
+    const ctx = beatCtxRef.current;
+    if (ctx && beatGainRef.current) {
+      beatGainRef.current.gain.setTargetAtTime(dbToGain(gainDb), ctx.currentTime, 0.02);
+    }
+  }, [volume, gainDb]);
+
+  useEffect(
+    () => () => {
+      void beatCtxRef.current?.close().catch(() => {});
+    },
+    []
+  );
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
 
@@ -219,6 +265,7 @@ export function BeatPlayerBar() {
     const audio = audioRef.current;
     if (!audio) return;
     if (audio.paused) {
+      ensureBeatGraph();
       try {
         await audio.play();
         setIsPlaying(true);
@@ -589,35 +636,17 @@ export function BeatPlayerBar() {
               </div>
             )}
 
-            {/* Volume */}
-            <div className="hidden sm:flex items-center gap-1.5 pl-1">
-              <button
-                type="button"
-                onClick={() => setIsMuted((m) => !m)}
-                aria-label={isMuted ? 'Unmute beat' : 'Mute beat'}
-                className="p-1 rounded-md text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer"
-              >
-                {isMuted || volume === 0 ? (
-                  <VolumeX className="w-3.5 h-3.5" aria-hidden="true" />
-                ) : (
-                  <Volume2 className="w-3.5 h-3.5" aria-hidden="true" />
-                )}
-              </button>
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.05}
-                value={isMuted ? 0 : volume}
-                onChange={(e) => {
-                  const val = Number(e.target.value);
-                  setVolume(val);
-                  if (val > 0 && isMuted) setIsMuted(false);
-                }}
-                aria-label="Beat volume"
-                className="w-16 h-1.5 accent-amber-500 cursor-pointer"
-              />
-            </div>
+            <BeatMixControl
+              volume={volume}
+              onVolumeChange={(val) => {
+                setVolume(val);
+                if (val > 0 && isMuted) setIsMuted(false);
+              }}
+              isMuted={isMuted}
+              onToggleMute={() => setIsMuted((m) => !m)}
+              gainDb={gainDb}
+              onGainChange={setGainDb}
+            />
 
             <button
               type="button"
