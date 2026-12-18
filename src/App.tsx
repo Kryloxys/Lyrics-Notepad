@@ -15,6 +15,7 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { BeatPlayerBar } from './components/BeatPlayerBar';
+import { FreestylePanel } from './components/FreestylePanel';
 import { AppFooter } from './components/AppFooter';
 import { CloudSyncButton } from './components/CloudSyncButton';
 import { LegalDialog } from './components/LegalDialog';
@@ -1092,6 +1093,7 @@ export default function App() {
           className="h-full flex-1 min-w-0 min-h-0 overflow-hidden flex flex-col bg-white dark:bg-[#0F1218]"
         >
           <BeatPlayerBar />
+          <FreestylePanel />
 
           <div className="flex-1 min-h-0 overflow-hidden flex flex-col">
             <LyricMonacoEditor
