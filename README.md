@@ -17,6 +17,21 @@ npm run preview    # serve dist/ locally
 `dist/` is a static site: host it on any static web server (HTTPS, or
 `localhost`, is required for offline support and Google sign-in).
 
+## Work on it in Google Antigravity
+
+The current code is on `ccr-49068a3c-bwgop8`, not `main`, so clone that branch:
+
+```bash
+git clone -b ccr-49068a3c-bwgop8 https://github.com/Kryloxys/Lyrics-Notepad.git
+```
+
+Open the `Lyrics-Notepad` folder itself in Antigravity (not its parent). It
+loads the project guide in `AGENTS.md` and two skills from `.agents/skills/`:
+
+- `/check-app` runs the tests, type-check and build, then tries the app in the
+  browser.
+- `/publish-site` puts the current version on the live site, after you approve.
+
 ## Works offline
 
 - The CMU dictionary ships as a separate, content-hashed file
