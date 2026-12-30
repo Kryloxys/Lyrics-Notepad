@@ -8,9 +8,9 @@
     "build": "vite build",
     "build:pages": "vite build --base=/Lyrics-Notepad/",
     "preview": "vite preview",
-    "clean": "rm -rf dist",
+    "clean": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\"",
     "lint": "tsc --noEmit",
-    "test": "tsx --test 'src/**/*.test.ts'"
+    "test": "tsx --test \"src/**/*.test.ts\""
   },
   "dependencies": {
     "@monaco-editor/react": "^4.7.0",
